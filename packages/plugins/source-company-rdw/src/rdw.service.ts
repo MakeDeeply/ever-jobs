@@ -290,8 +290,9 @@ export class RdwService implements IScraper, OnModuleDestroy {
 
       let parsed: RdwSearchPageInfo;
       const cachedPage = resuming ? progress.pages.get(pageNum) : undefined;
-      if (cachedPage && cachedPage.url === currentSearchUrl) {
-        parsed = cachedPage.parsed;
+      const usedCachedPage = Boolean(cachedPage && cachedPage.url === currentSearchUrl);
+      if (usedCachedPage) {
+        parsed = cachedPage!.parsed;
       } else {
         let searchHtml: string;
         try {
@@ -362,15 +363,6 @@ export class RdwService implements IScraper, OnModuleDestroy {
           expectedTotal = parsed.total;
           progress.expectedTotal = expectedTotal;
         }
-
-        if (parsed.cards.length > 0) {
-          progress.pages.set(pageNum, {
-            pageNum,
-            url: currentSearchUrl,
-            parsed,
-            fetchedAt: Date.now(),
-          });
-        }
       }
 
       if (parsed.total !== null && expectedTotal === null) {
@@ -394,6 +386,15 @@ export class RdwService implements IScraper, OnModuleDestroy {
       if (allSeen) {
         issues.push(`search page ${pageNum} repeated previously seen listings`);
         break;
+      }
+
+      if (!usedCachedPage && !parsed.missingNextLink) {
+        progress.pages.set(pageNum, {
+          pageNum,
+          url: currentSearchUrl,
+          parsed,
+          fetchedAt: Date.now(),
+        });
       }
 
       if (parsed.rangeEnd !== null) {

@@ -345,9 +345,9 @@ describe('RdwService — navigation hardening', () => {
       expect(result.diagnostics?.detail).toContain('received 2 of 4 expected');
     });
 
-    it('reports a diagnostic when pagination is missing a next link while jobs remain outstanding', async () => {
-      const html = `<!doctype html><html><body>
-        <div class="table-counts">Displaying <b>1 - 2</b> of <b>96</b> in total</div>
+    it('reports a diagnostic when pagination is missing a next link while jobs remain outstanding and recovers when restored', async () => {
+      const brokenPage1 = `<!doctype html><html><body>
+        <div class="table-counts">Displaying <b>1 - 2</b> of <b>3</b> in total</div>
         <div aria-label="Jobs search results">
           ${card('/jobs/first-1', 'First Role', '1')}
           ${card('/jobs/second-2', 'Second Role', '2')}
@@ -357,15 +357,36 @@ describe('RdwService — navigation hardening', () => {
           <span class="disabled">Next</span>
         </nav></body></html>`;
 
-      (service as any).fetchHtml = jest.fn(async (url: string) =>
-        url.includes('/jobs/search') ? html : DETAIL,
+      const fixedPage1 = brokenPage1.replace(
+        '<span class="disabled">Next</span>',
+        '<a rel="next" href="/jobs/search?page=2">Next</a>',
       );
+      const page2 = `<!doctype html><html><body>
+        <div class="table-counts">Displaying <b>3 - 3</b> of <b>3</b> in total</div>
+        <div aria-label="Jobs search results">
+          ${card('/jobs/third-3', 'Third Role', '3')}
+        </div>
+        <nav aria-label="Pagination">
+          <a aria-current="page" href="/jobs/search?page=2">2</a>
+        </nav></body></html>`;
 
-      const result = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
-      expect(result.jobs).toHaveLength(2);
-      expect(result.diagnostics?.reason).toBe('fetch_error');
-      expect(result.diagnostics?.detail).toContain('missing next page link');
-      expect(result.diagnostics?.detail).toContain('received 2 of 96 expected');
+      let restored = false;
+      (service as any).fetchHtml = jest.fn(async (url: string) => {
+        if (url.includes('page=2')) return page2;
+        if (url.includes('/jobs/search')) return restored ? fixedPage1 : brokenPage1;
+        return DETAIL;
+      });
+
+      const first = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expect(first.jobs).toHaveLength(2);
+      expect(first.diagnostics?.reason).toBe('fetch_error');
+      expect(first.diagnostics?.detail).toContain('missing next page link');
+      expect(first.diagnostics?.detail).toContain('received 2 of 3 expected');
+
+      restored = true;
+      const second = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expect(second.jobs).toHaveLength(3);
+      expect(second.diagnostics).toBeUndefined();
     });
   });
 });
