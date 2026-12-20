@@ -9,13 +9,16 @@ import {
   JobResponseDto,
   JobType,
   LocationDto,
+  looksLikeChallenge,
   ScrapeDiagnostics,
+  ScrapeReason,
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
 import {
   BrowserPool,
   extractLdJsonBlocks,
+  getRawCapture,
   JobPostingLd,
   markdownConverter,
   parseJobPostingLd,
@@ -29,10 +32,45 @@ import {
   RDW_DEFAULT_RESULTS,
   RDW_DEFAULT_TIMEOUT_SECONDS,
   RDW_ORIGIN,
+  RDW_RETRY_PROGRESS_MAX_ENTRIES,
+  RDW_RETRY_PROGRESS_TTL_MS,
   RDW_SEARCH_PATH,
   isAllowedRdwUrl,
 } from './rdw.constants';
-import { RdwJobCard } from './rdw.types';
+import { RdwJobCard, RdwSearchPageInfo } from './rdw.types';
+
+class RdwChallengeError extends Error {
+  readonly response?: { status: number };
+
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = 'RdwChallengeError';
+    if (status !== undefined) {
+      this.response = { status };
+    }
+  }
+}
+
+interface RdwCachedPage {
+  pageNum: number;
+  url: string;
+  parsed: RdwSearchPageInfo;
+  fetchedAt: number;
+}
+
+interface RdwCachedDetail {
+  job: JobPostDto;
+  fetchedAt: number;
+}
+
+interface RdwRetryProgress {
+  key: string;
+  createdAt: number;
+  expiresAt: number;
+  expectedTotal: number | null;
+  pages: Map<number, RdwCachedPage>;
+  details: Map<string, RdwCachedDetail>;
+}
 
 /** Outcome of one board crawl: what was harvested, and what failed. */
 interface RdwCrawl {
@@ -43,6 +81,9 @@ interface RdwCrawl {
   detailAttempted: number;
   detailFailed: number;
   lastDetailError?: unknown;
+  expectedTotal: number | null;
+  issues: string[];
+  budgetReached: boolean;
 }
 
 @SourcePlugin({
@@ -54,9 +95,16 @@ interface RdwCrawl {
 @Injectable()
 export class RdwService implements IScraper, OnModuleDestroy {
   private readonly logger = new Logger(RdwService.name);
+  private readonly retryProgress = new Map<string, RdwRetryProgress>();
 
   async onModuleDestroy(): Promise<void> {
+    this.retryProgress.clear();
     await BrowserPool.close().catch(() => undefined);
+  }
+
+  /** Clear in-memory retry progress (for tests or explicit operator reset). */
+  clearRetryProgress(): void {
+    this.retryProgress.clear();
   }
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
@@ -66,7 +114,7 @@ export class RdwService implements IScraper, OnModuleDestroy {
       this.logger.log(`RDW: scraped ${out.length} jobs`);
       return new JobResponseDto(out, this.crawlDiagnostics(crawl, out));
     } catch (error: unknown) {
-      const diagnostics = classifyScrapeError(error);
+      const diagnostics = this.classifyRdwError(error);
       this.logger.error(
         `RDW scrape failed [${diagnostics.reason}]: ${diagnostics.detail ?? this.errorLabel(error)}`,
       );
@@ -86,12 +134,18 @@ export class RdwService implements IScraper, OnModuleDestroy {
     crawl: RdwCrawl,
     out: JobPostDto[],
   ): ScrapeDiagnostics | undefined {
-    if (crawl.searchError && crawl.jobs.length === 0) {
-      // Nothing harvested and the board itself failed: report why, not `empty`.
-      return classifyScrapeError(crawl.searchError);
+    const hasProblem =
+      Boolean(crawl.searchError) ||
+      crawl.detailFailed > 0 ||
+      crawl.issues.length > 0;
+
+    if (crawl.searchError && crawl.jobs.length === 0 && crawl.issues.length === 0) {
+      const cause = this.classifyRdwError(crawl.searchError);
+      const detail = `search page ${crawl.searchPage ?? 1} failed (${this.errorLabel(crawl.searchError)})`;
+      return new ScrapeDiagnostics(cause.reason, detail);
     }
 
-    if (crawl.searchError || crawl.detailFailed > 0) {
+    if (hasProblem) {
       const parts: string[] = [];
       if (crawl.searchError) {
         parts.push(
@@ -100,13 +154,22 @@ export class RdwService implements IScraper, OnModuleDestroy {
       }
       if (crawl.detailFailed > 0) {
         parts.push(
-          `${crawl.detailFailed} of ${crawl.detailAttempted} detail requests failed`,
+          `${crawl.detailFailed} of ${crawl.detailAttempted} detail requests failed (${this.errorLabel(crawl.lastDetailError)})`,
         );
       }
-      const cause = classifyScrapeError(
-        crawl.searchError ?? crawl.lastDetailError,
-      );
-      return new ScrapeDiagnostics(cause.reason, parts.join('; '));
+      for (const issue of crawl.issues) {
+        parts.push(issue);
+      }
+      if (crawl.expectedTotal !== null) {
+        parts.push(
+          `received ${crawl.jobs.length} of ${crawl.expectedTotal} expected`,
+        );
+      }
+      const reason: ScrapeReason =
+        crawl.searchError || crawl.lastDetailError
+          ? this.classifyRdwError(crawl.searchError ?? crawl.lastDetailError).reason
+          : 'fetch_error';
+      return new ScrapeDiagnostics(reason, parts.join('; '));
     }
 
     // Spec 1683: a source that returns nothing still owes a reason.
@@ -130,104 +193,328 @@ export class RdwService implements IScraper, OnModuleDestroy {
     });
 
     try {
-      const jobs: JobPostDto[] = [];
-      const seen = new Set<string>();
-      let pageNum = 1;
-      let attempted = 0;
-      let failed = 0;
-      let searchError: unknown;
-      let searchPage: number | undefined;
-      let lastDetailError: unknown;
-      // `applyInput` filters after the crawl, so an early stop is only safe
-      // when nothing can filter a later job in.
-      const budget = this.unfilteredBudget(input);
+      const startUrl = this.startUrl(input);
+      const progressKey = this.progressKey(startUrl, input);
+      const forceRefresh = Boolean(getRawCapture());
+      let allowResume = !forceRefresh;
+      if (forceRefresh) {
+        this.retryProgress.delete(progressKey);
+      }
 
-      while (true) {
-        if (budget !== null && jobs.length >= budget) {
-          break;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const crawlResult = await this.runCrawlAttempt(
+          input,
+          startUrl,
+          progressKey,
+          allowResume,
+          page,
+          timeoutMs,
+        );
+        if (crawlResult.restartFresh && allowResume) {
+          this.retryProgress.delete(progressKey);
+          allowResume = false;
+          continue;
         }
+        return crawlResult.crawl;
+      }
 
-        const searchUrl = this.searchUrl(input, pageNum);
+      return {
+        jobs: [],
+        detailAttempted: 0,
+        detailFailed: 0,
+        expectedTotal: null,
+        issues: ['crawl restarted due to conflicting board pagination'],
+        budgetReached: false,
+      };
+    } finally {
+      await page.close().catch(() => undefined);
+    }
+  }
+
+  private async runCrawlAttempt(
+    input: ScraperInputDto,
+    startUrl: string,
+    progressKey: string,
+    allowResume: boolean,
+    page: Page,
+    timeoutMs: number,
+  ): Promise<{ crawl: RdwCrawl; restartFresh: boolean }> {
+    const now = Date.now();
+    this.pruneExpiredProgress(now);
+
+    const existing = allowResume ? this.retryProgress.get(progressKey) : undefined;
+    const resuming = Boolean(existing && now < existing.expiresAt);
+    const progress: RdwRetryProgress = resuming
+      ? existing!
+      : {
+          key: progressKey,
+          createdAt: now,
+          expiresAt: now + RDW_RETRY_PROGRESS_TTL_MS,
+          expectedTotal: null,
+          pages: new Map<number, RdwCachedPage>(),
+          details: new Map<string, RdwCachedDetail>(),
+        };
+
+    const jobsByUrl = new Map<string, JobPostDto>();
+    const listedUrls = new Set<string>();
+    const visitedPages = new Set<number>();
+    const issues: string[] = [];
+
+    let pageNum = 1;
+    let currentSearchUrl = this.withPage(startUrl, 1);
+    let expectedTotal: number | null = resuming ? progress.expectedTotal : null;
+    let lastRangeEnd: number | null = null;
+    let skippedOffSite = 0;
+    let attempted = 0;
+    let failed = 0;
+    let searchError: unknown;
+    let searchPage: number | undefined;
+    let lastDetailError: unknown;
+    let budgetReached = false;
+
+    // `applyInput` filters after the crawl, so an early stop is only safe
+    // when nothing can filter a later job in.
+    const budget = this.unfilteredBudget(input);
+
+    while (true) {
+      if (budget !== null && jobsByUrl.size >= budget) {
+        budgetReached = true;
+        break;
+      }
+
+      if (visitedPages.has(pageNum)) {
+        issues.push(`pagination repeated page ${pageNum}`);
+        break;
+      }
+      visitedPages.add(pageNum);
+
+      let parsed: RdwSearchPageInfo;
+      const cachedPage = resuming ? progress.pages.get(pageNum) : undefined;
+      if (cachedPage && cachedPage.url === currentSearchUrl) {
+        parsed = cachedPage.parsed;
+      } else {
         let searchHtml: string;
         try {
-          searchHtml = await this.fetchHtml(searchUrl, page, timeoutMs);
+          searchHtml = await this.fetchHtml(currentSearchUrl, page, timeoutMs);
+          const challenge = this.detectChallenge(searchHtml);
+          if (challenge) {
+            throw new RdwChallengeError(challenge);
+          }
         } catch (error: unknown) {
-          // Keep the pages already harvested: losing 40 jobs because page 3
-          // timed out is worse than returning 40 and saying so.
           this.logger.warn(
-            `RDW: search page ${pageNum} failed (${this.errorLabel(error)}); keeping ${jobs.length} job(s)`,
+            `RDW: search page ${pageNum} failed (${this.errorLabel(error)}); keeping ${jobsByUrl.size} job(s)`,
           );
           searchError = error;
           searchPage = pageNum;
           break;
         }
-        const { cards, hasNext } = this.parseSearchPage(searchHtml);
+        parsed = this.parseSearchPage(searchHtml, pageNum, currentSearchUrl, startUrl);
 
-        if (cards.length === 0) {
+        if (
+          expectedTotal !== null &&
+          parsed.total !== null &&
+          parsed.total !== expectedTotal
+        ) {
+          if (resuming) {
+            return {
+              crawl: {
+                jobs: [],
+                detailAttempted: attempted,
+                detailFailed: failed,
+                expectedTotal,
+                issues: [],
+                budgetReached: false,
+              },
+              restartFresh: true,
+            };
+          }
+          issues.push(
+            `search page ${pageNum} reported total ${parsed.total} (expected ${expectedTotal})`,
+          );
           break;
         }
 
-        const allSeen = cards.every((card) => seen.has(card.detailUrl));
-        if (allSeen) {
+        if (
+          lastRangeEnd !== null &&
+          parsed.rangeStart !== null &&
+          parsed.rangeStart <= lastRangeEnd
+        ) {
+          if (resuming) {
+            return {
+              crawl: {
+                jobs: [],
+                detailAttempted: attempted,
+                detailFailed: failed,
+                expectedTotal,
+                issues: [],
+                budgetReached: false,
+              },
+              restartFresh: true,
+            };
+          }
+          issues.push(
+            `search page ${pageNum} range started at ${parsed.rangeStart} after ${lastRangeEnd}`,
+          );
           break;
         }
 
-        for (const card of cards) {
-          if (budget !== null && jobs.length >= budget) {
-            break;
-          }
-          if (seen.has(card.detailUrl)) {
-            continue;
-          }
-          seen.add(card.detailUrl);
-
-          if (!isAllowedRdwUrl(card.detailUrl)) {
-            this.logger.warn(
-              `RDW: skipping off-site job link \`${card.detailUrl}\` — not on ${RDW_ALLOWED_HOST}`,
-            );
-            continue;
-          }
-
-          attempted += 1;
-          try {
-            const detailHtml = await this.fetchHtml(
-              card.detailUrl,
-              page,
-              timeoutMs,
-            );
-            jobs.push(this.toJobPost(card, detailHtml));
-          } catch (error: unknown) {
-            failed += 1;
-            lastDetailError = error;
-            this.logger.warn(
-              `RDW: detail fetch failed for ${card.detailUrl}: ${this.errorLabel(error)}`,
-            );
-          }
+        if (parsed.total !== null) {
+          expectedTotal = parsed.total;
+          progress.expectedTotal = expectedTotal;
         }
 
-        if (!hasNext) {
-          break;
+        if (parsed.cards.length > 0) {
+          progress.pages.set(pageNum, {
+            pageNum,
+            url: currentSearchUrl,
+            parsed,
+            fetchedAt: Date.now(),
+          });
         }
-        pageNum++;
       }
 
-      if (failed > 0) {
-        this.logger.warn(
-          `RDW: ${failed} of ${attempted} detail requests failed`,
+      if (parsed.total !== null && expectedTotal === null) {
+        expectedTotal = parsed.total;
+        progress.expectedTotal = expectedTotal;
+      }
+
+      if (parsed.cards.length === 0) {
+        if (pageNum === 1 && !parsed.hasListingStructure) {
+          issues.push('search page 1 missing expected listing markup');
+          break;
+        }
+        if (pageNum === 1 && (expectedTotal === null || expectedTotal === 0)) {
+          break;
+        }
+        issues.push(`search page ${pageNum} returned 0 cards`);
+        break;
+      }
+
+      const allSeen = parsed.cards.every((card) => listedUrls.has(card.detailUrl));
+      if (allSeen) {
+        issues.push(`search page ${pageNum} repeated previously seen listings`);
+        break;
+      }
+
+      if (parsed.rangeEnd !== null) {
+        lastRangeEnd = parsed.rangeEnd;
+      }
+
+      for (const card of parsed.cards) {
+        if (budget !== null && jobsByUrl.size >= budget) {
+          budgetReached = true;
+          break;
+        }
+        if (listedUrls.has(card.detailUrl)) {
+          continue;
+        }
+        listedUrls.add(card.detailUrl);
+
+        if (!isAllowedRdwUrl(card.detailUrl)) {
+          skippedOffSite += 1;
+          this.logger.warn(
+            `RDW: skipping off-site job link \`${card.detailUrl}\` — not on ${RDW_ALLOWED_HOST}`,
+          );
+          continue;
+        }
+
+        const cachedDetail = resuming ? progress.details.get(card.detailUrl) : undefined;
+        if (cachedDetail) {
+          jobsByUrl.set(card.detailUrl, cachedDetail.job);
+          continue;
+        }
+
+        attempted += 1;
+        try {
+          const detailHtml = await this.fetchHtml(
+            card.detailUrl,
+            page,
+            timeoutMs,
+          );
+          const detailChallenge = this.detectChallenge(detailHtml);
+          if (detailChallenge) {
+            throw new RdwChallengeError(detailChallenge);
+          }
+          const job = this.toJobPost(card, detailHtml);
+          jobsByUrl.set(card.detailUrl, job);
+          progress.details.set(card.detailUrl, { job, fetchedAt: Date.now() });
+        } catch (error: unknown) {
+          failed += 1;
+          lastDetailError = error;
+          this.logger.warn(
+            `RDW: detail fetch failed for ${card.detailUrl}: ${this.errorLabel(error)}`,
+          );
+        }
+      }
+
+      if (budget !== null && jobsByUrl.size >= budget) {
+        budgetReached = true;
+        break;
+      }
+
+      if (parsed.missingNextLink) {
+        issues.push(`search page ${pageNum} missing next page link`);
+        break;
+      }
+
+      if (!parsed.hasNext) {
+        break;
+      }
+
+      const nextPageNum = parsed.nextPageNum ?? pageNum + 1;
+      if (nextPageNum <= pageNum || visitedPages.has(nextPageNum)) {
+        issues.push(
+          `pagination stalled at page ${pageNum} (next page ${nextPageNum})`,
         );
+        break;
       }
 
-      return {
-        jobs,
+      currentSearchUrl = parsed.nextPageUrl ?? this.withPage(startUrl, nextPageNum);
+      pageNum = nextPageNum;
+    }
+
+    if (
+      !budgetReached &&
+      !searchError &&
+      issues.length === 0 &&
+      expectedTotal !== null &&
+      jobsByUrl.size + skippedOffSite < expectedTotal &&
+      failed === 0
+    ) {
+      issues.push(
+        `shortfall: expected ${expectedTotal} job(s), listed ${listedUrls.size}`,
+      );
+    }
+
+    if (failed > 0) {
+      this.logger.warn(
+        `RDW: ${failed} of ${attempted} detail requests failed`,
+      );
+    }
+
+    const incomplete =
+      !budgetReached &&
+      (Boolean(searchError) || failed > 0 || issues.length > 0);
+    if (incomplete && (progress.pages.size > 0 || progress.details.size > 0)) {
+      this.saveRetryProgress(progress);
+    } else if (!incomplete) {
+      this.retryProgress.delete(progressKey);
+    }
+
+    return {
+      crawl: {
+        jobs: Array.from(jobsByUrl.values()),
         searchError,
         searchPage,
         detailAttempted: attempted,
         detailFailed: failed,
         lastDetailError,
-      };
-    } finally {
-      await page.close().catch(() => undefined);
-    }
+        expectedTotal,
+        issues,
+        budgetReached,
+      },
+      restartFresh: false,
+    };
   }
 
   protected async fetchHtml(
@@ -238,22 +525,116 @@ export class RdwService implements IScraper, OnModuleDestroy {
     const timeout = timeoutMs ?? RDW_DEFAULT_TIMEOUT_SECONDS * 1000;
 
     if (page) {
-      await BrowserPool.navigate(page, url, {
+      const response = await BrowserPool.navigate(page, url, {
         waitUntil: 'domcontentloaded',
         timeout,
       });
-      return page.content();
+      const html = await page.content();
+      this.assertResponseNotChallenge(html, response);
+      return html;
     }
 
     const p = await BrowserPool.getPage({ stealth: true, headful: true });
     try {
-      await BrowserPool.navigate(p, url, {
+      const response = await BrowserPool.navigate(p, url, {
         waitUntil: 'domcontentloaded',
         timeout,
       });
-      return p.content();
+      const html = await p.content();
+      this.assertResponseNotChallenge(html, response);
+      return html;
     } finally {
       await p.close().catch(() => undefined);
+    }
+  }
+
+  private assertResponseNotChallenge(
+    html: string,
+    response: { status?: () => number; headers?: () => Record<string, string> } | null | undefined,
+  ): void {
+    const status =
+      typeof response?.status === 'function' ? response.status() : undefined;
+    const headers =
+      typeof response?.headers === 'function' ? response.headers() : undefined;
+    const challenge = this.detectChallenge(html, status, headers);
+    if (challenge) {
+      throw new RdwChallengeError(challenge, status);
+    }
+  }
+
+  private detectChallenge(
+    html: string,
+    status?: number,
+    headers?: Record<string, string>,
+  ): string | null {
+    const lowerHeaders: Record<string, string> = {};
+    if (headers) {
+      for (const [k, v] of Object.entries(headers)) {
+        lowerHeaders[k.toLowerCase()] = String(v ?? '');
+      }
+    }
+
+    const wafAction = lowerHeaders['x-amzn-waf-action']?.trim();
+    if (wafAction) {
+      return `${status !== undefined ? `HTTP ${status} ` : ''}AWS WAF ${wafAction}`;
+    }
+
+    if (status === 401 || status === 403 || status === 407) {
+      return `HTTP ${status} access blocked`;
+    }
+
+    const hasRealContent =
+      /job-search-results-card-col|aria-label=["']Jobs search results["']/i.test(html) ||
+      (/application\/ld\+json/i.test(html) && /JobPosting/.test(html));
+    if (hasRealContent) {
+      return null;
+    }
+
+    if (
+      /awswaf|aws-waf|gokuprops|awswafintegration|captcha\.awswaf\.com|token\.awswaf\.com|challenge-container|\/challenge\.js/i.test(
+        html,
+      )
+    ) {
+      return `${status !== undefined ? `HTTP ${status} ` : ''}AWS WAF challenge`;
+    }
+
+    if (
+      looksLikeChallenge(html) ||
+      /human verification|verify you are human|bot protection|javascript is disabled.*verify|access denied/i.test(
+        html,
+      )
+    ) {
+      return `${status !== undefined ? `HTTP ${status} ` : ''}access challenge`;
+    }
+
+    return null;
+  }
+
+  private progressKey(startUrl: string, input: ScraperInputDto): string {
+    return JSON.stringify([
+      startUrl,
+      this.normalize(input.searchTerm).toLowerCase(),
+      this.normalize(input.location).toLowerCase(),
+      Boolean(input.isRemote),
+      input.jobType ?? '',
+    ]);
+  }
+
+  private pruneExpiredProgress(now: number): void {
+    for (const [key, entry] of this.retryProgress.entries()) {
+      if (now >= entry.expiresAt) {
+        this.retryProgress.delete(key);
+      }
+    }
+  }
+
+  private saveRetryProgress(progress: RdwRetryProgress): void {
+    this.retryProgress.delete(progress.key);
+    this.retryProgress.set(progress.key, progress);
+    while (this.retryProgress.size > RDW_RETRY_PROGRESS_MAX_ENTRIES) {
+      const oldestKey = this.retryProgress.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.retryProgress.delete(oldestKey);
     }
   }
 
@@ -316,10 +697,12 @@ export class RdwService implements IScraper, OnModuleDestroy {
     return `${base}?${params.toString()}`;
   }
 
-  private parseSearchPage(html: string): {
-    cards: RdwJobCard[];
-    hasNext: boolean;
-  } {
+  private parseSearchPage(
+    html: string,
+    requestedPage = 1,
+    currentSearchUrl = `${RDW_ORIGIN}${RDW_SEARCH_PATH}`,
+    startUrl = `${RDW_ORIGIN}${RDW_SEARCH_PATH}`,
+  ): RdwSearchPageInfo {
     const $ = cheerio.load(html);
     const cards: RdwJobCard[] = [];
 
@@ -364,38 +747,224 @@ export class RdwService implements IScraper, OnModuleDestroy {
       });
     });
 
-    const hasNext = this.hasNextPage($);
-    return { cards, hasNext };
+    const { rangeStart, rangeEnd, total } = this.parsePaginationCounts($);
+    const currentPage = this.resolveCurrentPage($, requestedPage);
+    const {
+      nextPageUrl,
+      nextPageNum,
+      hasPaginationControls,
+    } = this.extractNextPageLink($, currentPage, currentSearchUrl, startUrl);
+
+    const hasNext = this.hasNextPage($, { rangeEnd, total, nextPageUrl });
+    const missingNextLink =
+      total !== null &&
+      rangeEnd !== null &&
+      rangeEnd < total &&
+      hasPaginationControls &&
+      nextPageUrl === null;
+
+    const hasListingStructure =
+      cards.length > 0 ||
+      $('[aria-label="Jobs search results"]').length > 0 ||
+      $('.table-counts').length > 0 ||
+      $('nav[aria-label="Pagination"]').length > 0 ||
+      /no\s+(?:open\s+)?(?:jobs|positions|results)\s+found|displaying\s+0\b/i.test(
+        this.normalize($('body').text()),
+      );
+
+    return {
+      cards,
+      hasNext,
+      nextPageUrl,
+      nextPageNum,
+      currentPage,
+      rangeStart,
+      rangeEnd,
+      total,
+      hasListingStructure,
+      hasPaginationControls,
+      missingNextLink,
+    };
   }
 
-  private hasNextPage($: cheerio.CheerioAPI): boolean {
-    const navText = this.normalize(
-      $('nav[aria-label="Pagination"]').text() || '',
-    );
-    const match = navText.match(
-      /Displaying\s+\d+\s*-\s*(\d+)\s*of\s*(\d+)/i,
-    );
-    if (match) {
-      const end = parseInt(match[1], 10);
-      const total = parseInt(match[2], 10);
-      return !Number.isNaN(end) && !Number.isNaN(total) && end < total;
+  private parsePaginationCounts($: cheerio.CheerioAPI): {
+    rangeStart: number | null;
+    rangeEnd: number | null;
+    total: number | null;
+  } {
+    const candidates = [
+      this.normalize($('.table-counts').first().text() || ''),
+      this.normalize($('nav[aria-label="Pagination"]').first().text() || ''),
+    ].filter(Boolean);
+
+    for (const text of candidates) {
+      const rangeMatch = text.match(
+        /Displaying\s+(\d+)\s*[-–]\s*(\d+)\s*of\s*(\d+)/i,
+      );
+      if (rangeMatch) {
+        const rangeStart = parseInt(rangeMatch[1], 10);
+        const rangeEnd = parseInt(rangeMatch[2], 10);
+        const total = parseInt(rangeMatch[3], 10);
+        if (!Number.isNaN(rangeStart) && !Number.isNaN(rangeEnd) && !Number.isNaN(total)) {
+          return { rangeStart, rangeEnd, total };
+        }
+      }
+      const zeroMatch = text.match(/Displaying\s+0\s+of\s+0/i);
+      if (zeroMatch) {
+        return { rangeStart: 0, rangeEnd: 0, total: 0 };
+      }
     }
 
-    // Fallback: any pagination link points to a later page.
-    const currentPage = this.currentPageFromUrl($('a[aria-current="page"]').attr('href') ?? '');
-    let nextPageFound = false;
-    $('nav[aria-label="Pagination"] a[href^="/jobs/search?page="]').each(
-      (_i, el) => {
-        const page = this.currentPageFromUrl(
-          $(el).attr('href') ?? '',
-        );
-        if (page > currentPage) {
-          nextPageFound = true;
-          return false;
-        }
-      },
+    return { rangeStart: null, rangeEnd: null, total: null };
+  }
+
+  private resolveCurrentPage($: cheerio.CheerioAPI, fallback: number): number {
+    const currentHref =
+      $('nav[aria-label="Pagination"] a[aria-current="page"]').attr('href') ??
+      $('a[aria-current="page"]').attr('href') ??
+      '';
+    if (currentHref) {
+      const fromHref = this.currentPageFromUrl(currentHref);
+      if (fromHref > 0) return fromHref;
+    }
+    const currentText = this.normalize(
+      $('nav[aria-label="Pagination"] [aria-current="page"]').first().text() ||
+        $('.pagination .active').first().text() ||
+        '',
     );
-    return nextPageFound;
+    if (/^\d+$/.test(currentText)) {
+      return parseInt(currentText, 10);
+    }
+    return fallback;
+  }
+
+  private extractNextPageLink(
+    $: cheerio.CheerioAPI,
+    currentPage: number,
+    currentSearchUrl: string,
+    startUrl: string,
+  ): {
+    nextPageUrl: string | null;
+    nextPageNum: number | null;
+    hasPaginationControls: boolean;
+  } {
+    const nav = $('nav[aria-label="Pagination"], .pagination');
+    const links = nav.find('a[href]');
+    const hasPaginationControls =
+      links.length > 0 ||
+      nav.find('li.page-item, span.disabled, [aria-current="page"], [aria-disabled="true"]').length > 0;
+
+    let chosenUrl: string | null = null;
+    let chosenPage: number | null = null;
+
+    const considerHref = (rawHref: string | undefined, explicitNext: boolean): void => {
+      const href = rawHref?.trim();
+      if (!href || href.startsWith('#')) return;
+      let resolved: URL;
+      try {
+        resolved = new URL(href, currentSearchUrl);
+      } catch {
+        return;
+      }
+      // Preserve query parameters from the board startUrl if not overridden.
+      try {
+        const base = new URL(startUrl);
+        base.searchParams.forEach((value, key) => {
+          if (key !== 'page' && !resolved.searchParams.has(key)) {
+            resolved.searchParams.set(key, value);
+          }
+        });
+      } catch {
+        // ignore invalid startUrl
+      }
+      const urlStr = resolved.toString();
+      if (!isAllowedRdwUrl(urlStr)) return;
+
+      const pageFromHref = this.currentPageFromUrl(urlStr);
+      const candidatePage =
+        pageFromHref > currentPage
+          ? pageFromHref
+          : explicitNext
+            ? currentPage + 1
+            : 0;
+      if (candidatePage <= currentPage) return;
+
+      if (chosenPage === null || candidatePage < chosenPage || explicitNext) {
+        chosenPage = candidatePage;
+        chosenUrl = urlStr;
+      }
+    };
+
+    links.each((_i, el) => {
+      const a = $(el);
+      if (
+        a.attr('aria-disabled') === 'true' ||
+        a.hasClass('disabled') ||
+        a.parent().hasClass('disabled')
+      ) {
+        return;
+      }
+      const rel = (a.attr('rel') ?? '').toLowerCase();
+      const ariaLabel = (a.attr('aria-label') ?? '').toLowerCase();
+      const text = this.normalize(a.text()).toLowerCase();
+      const isExplicitNext =
+        rel.includes('next') ||
+        ariaLabel.includes('next') ||
+        /^next\b|^[›»]$/.test(text);
+      if (isExplicitNext) {
+        considerHref(a.attr('href'), true);
+      }
+    });
+
+    if (!chosenUrl) {
+      links.each((_i, el) => {
+        const a = $(el);
+        if (
+          a.attr('aria-disabled') === 'true' ||
+          a.hasClass('disabled') ||
+          a.parent().hasClass('disabled')
+        ) {
+          return;
+        }
+        considerHref(a.attr('href'), false);
+      });
+    }
+
+    return {
+      nextPageUrl: chosenUrl,
+      nextPageNum: chosenPage,
+      hasPaginationControls,
+    };
+  }
+
+  private hasNextPage(
+    $: cheerio.CheerioAPI,
+    precomputed?: {
+      rangeEnd: number | null;
+      total: number | null;
+      nextPageUrl: string | null;
+    },
+  ): boolean {
+    if (precomputed) {
+      if (precomputed.rangeEnd !== null && precomputed.total !== null) {
+        return precomputed.rangeEnd < precomputed.total;
+      }
+      return precomputed.nextPageUrl !== null;
+    }
+
+    const { rangeEnd, total } = this.parsePaginationCounts($);
+    if (rangeEnd !== null && total !== null) {
+      return rangeEnd < total;
+    }
+
+    const currentPage = this.resolveCurrentPage($, 1);
+    const { nextPageUrl } = this.extractNextPageLink(
+      $,
+      currentPage,
+      `${RDW_ORIGIN}${RDW_SEARCH_PATH}`,
+      `${RDW_ORIGIN}${RDW_SEARCH_PATH}`,
+    );
+    return nextPageUrl !== null;
   }
 
   private currentPageFromUrl(href: string): number {
@@ -773,7 +1342,22 @@ export class RdwService implements IScraper, OnModuleDestroy {
       : fallback;
   }
 
+  private classifyRdwError(error: unknown): ScrapeDiagnostics {
+    const diag = classifyScrapeError(error);
+    if (
+      diag.reason === 'unknown' &&
+      error instanceof Error &&
+      /timed_out|timeout/i.test(error.message)
+    ) {
+      return new ScrapeDiagnostics('timeout', diag.detail);
+    }
+    return diag;
+  }
+
   private errorLabel(error: unknown): string {
+    if (error instanceof RdwChallengeError) {
+      return error.message;
+    }
     if (!error || typeof error !== 'object') {
       return 'unknown error';
     }

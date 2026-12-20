@@ -37,3 +37,7 @@ export function isAllowedRdwUrl(url: string): boolean {
 export const RDW_DEFAULT_RESULTS = 50;
 export const RDW_DEFAULT_TIMEOUT_SECONDS = 20;
 export const RDW_DETAIL_CONCURRENCY = 5;
+/** How long partial Redwire crawl progress stays reusable on retry. */
+export const RDW_RETRY_PROGRESS_TTL_MS = 10 * 60 * 1000;
+/** Upper bound on distinct board/query retry progress entries held in memory. */
+export const RDW_RETRY_PROGRESS_MAX_ENTRIES = 16;

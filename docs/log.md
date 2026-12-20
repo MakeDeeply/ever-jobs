@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-12-20 — Spec 5091 (Phase 2) — Redwire WAF challenge detection, completeness diagnostics, and retry resume
+
+**Change:** Hardened `source-company-rdw` so incomplete harvests are never mistaken for empty or complete boards. `fetchHtml()` now inspects `BrowserPool.navigate()` response status/headers (`x-amzn-waf-action`, 401/403/407) alongside rendered HTML to detect AWS WAF and access challenges on both search and detail pages without falsely flagging normal HTTP 202 responses. `parseSearchPage()` and `hasNextPage()` now read `.table-counts` alongside `nav[aria-label="Pagination"]`, preserve query parameters, and surface missing-next-link, repeated-page, empty-page, and shortfall diagnostics when the board promises more jobs while accepting valid final pages without totals and honoring `unfilteredBudget()` subsets. Challenged detail pages are rejected before `toJobPost()` can fall back to card summaries, while legitimate detail pages without JSON-LD continue to work. Added bounded in-memory retry progress (`RDW_RETRY_PROGRESS_TTL_MS`, `RDW_RETRY_PROGRESS_MAX_ENTRIES`) keyed by board start URL and query filters so retries reuse valid pages/details without re-fetching them, reset on TTL expiry, forced refresh (`getRawCapture()`), or board/query/range conflicts, and discard progress on completion.
+
+**Files:** `packages/plugins/source-company-rdw/src/{rdw.constants.ts,rdw.types.ts,rdw.service.ts}`, `packages/plugins/source-company-rdw/__tests__/{rdw.service.spec.ts,rdw.hardening.spec.ts}`, `.specify/specs/5091-source-company-rdw/{spec.md,plan.md,tasks.md}`, `docs/index.md`, `docs/log.md`.
+
+**Validation:** 2 Jest suites (39 tests) passing (`rdw.service.spec.ts`, `rdw.hardening.spec.ts`); `npx tsc --project tsconfig.typecheck.json --noEmit` and `npm run lint:docs` clean.
+
+---
+
 ## 2026-12-20 — Spec 5148 (Phase 2) — 4Earth multi-module discovery, completeness diagnostics, and GraphQL cache guard
 
 **Change:** Updated `source-company-4earth_tech` to handle split `Careers-*.js` bundles where the display module imports the jobs array from a second careers module. Collects all `Careers-*.js` script/modulepreload URLs from the careers shell, follows direct static relative imports of `Careers-*.js` modules (host-pinned to `4earth.tech`, fetched at most once, stopping once jobs are accounted for, ignoring vendor/analytics scripts), extracts distinct `/careers/<slug>` detail links for `jobUrl`/`jobUrlDirect`/`applyUrl` (retaining `/careers` for the older inline layout), deduplicates identical records, and surfaces missing modules, malformed literals, missing linked IDs, conflicting IDs, and refused external imports as failure/incomplete diagnostics rather than `empty`. Added the single-source non-`ok`/non-`empty` cache guard to `JobsResolver` to match `JobsController` so a partial or failed single-source harvest is never cached.
