@@ -11,9 +11,10 @@ import {
   captureRequestBody,
   normalizeBody,
   pushRawEntry,
+  rawCaptureWithholdReason,
   redactUrl,
   retainBody,
-  sanitizeErrorText,
+  updateRawEntry,
 } from './raw-capture';
 
 const RETRYABLE_STATUSES = [429, 500, 502, 503, 504];
@@ -108,8 +109,9 @@ const IDENTITY_KEY = '__everJobsCrawlIdentity';
 const ENV_PROXY_VARS = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'];
 
 /**
- * axios' own resolver of `HTTP(S)_PROXY` / `NO_PROXY` (the `proxy-from-env`
- * package axios depends on), loaded lazily; null when it cannot be loaded, in
+ * The resolver of `HTTP(S)_PROXY` / `NO_PROXY` that axios follows (it used to
+ * depend on `proxy-from-env` and now carries an adapted copy, so the root
+ * package.json declares it), loaded lazily; null when it cannot be loaded, in
  * which case an env-configured proxy keeps the axios default agents as before.
  */
 let proxyForUrl: ((url: string) => string) | null | undefined;
@@ -296,6 +298,15 @@ export interface HttpClientOptions {
  */
 export interface CrawlRequestConfig<D = any> extends AxiosRequestConfig<D> {
   crawl?: CrawlPolicyOverride;
+  /**
+   * Spec 5161 raw capture (`include_raw`): `false` records only this request's
+   * metadata (method, URL, status, timing) and never its request or response
+   * body, success or error. Set it on token / auth calls: their bodies carry
+   * client secrets and access tokens. URLs that look like a token or auth
+   * endpoint are withheld by default (`rawCaptureWithholdReason`); `true` does
+   * not override that. Never sent to the server.
+   */
+  rawCapture?: boolean;
 }
 
 /** The identity (User-Agent, `From`, client hints) one attempt goes out with. */
@@ -324,6 +335,8 @@ interface RequestPlan {
   ctx: ScrapeContext | undefined;
   /** The per-request `crawl` override (`CrawlRequestConfig`), carried to a re-issued redirect hop. */
   requestCrawl: CrawlPolicyOverride | undefined;
+  /** The per-request raw-capture opt-out (`CrawlRequestConfig.rawCapture`), carried to a re-issued redirect hop. */
+  rawCapture: boolean | undefined;
   /**
    * Redirect hops already followed on the way to this request (Spec 1715 audit A0):
    * 0 for a caller's request; a hop re-issued under its own policy carries the
@@ -884,8 +897,26 @@ function serverErrorCooldownOf(policy: Partial<Pick<CrawlPolicy, 'serverErrorCoo
 }
 
 /**
+ * Upper bound on a parsed `Retry-After` (30 days). A server value is untrusted:
+ * a 400-digit number would otherwise become `Infinity` ms and a far-future date
+ * years of it. Any value above `maxRetryAfterMs` is handled the same way, so the
+ * bound changes no decision; it only keeps the logged / reported wait finite.
+ */
+export const MAX_PARSED_RETRY_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Delta-seconds: digits, optionally with a fraction some servers send (`1.5`). */
+const DELTA_SECONDS = /^\d+(?:\.\d+)?$/;
+/** An HTTP-date always carries a clock time (`12:00:30`). */
+const CLOCK_TIME = /\d{1,2}:\d{2}/;
+
+/**
  * `Retry-After` as milliseconds: delta-seconds or an HTTP-date (relative to
- * `now`). Null when absent or unparseable; an already-past date is 0.
+ * `now`). Null when absent or unparseable; an already-past date is 0. The result
+ * is at most `MAX_PARSED_RETRY_AFTER_MS`.
+ *
+ * Only a clock-time-bearing text is handed to `Date.parse`: its legacy fallback
+ * reads strings like `1.5` or `12` as calendar dates in the past (→ 0, "retry
+ * now"), which is the opposite of a polite answer to a throttle.
  */
 export function parseRetryAfter(value: unknown, now: number = Date.now()): number | null {
   const raw = Array.isArray(value) ? value[0] : value;
@@ -894,11 +925,16 @@ export function parseRetryAfter(value: unknown, now: number = Date.now()): numbe
   const text = String(raw).trim();
   if (!text) return null;
 
-  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  if (DELTA_SECONDS.test(text)) {
+    // toPrecision(12) drops float noise (1.1 * 1000 = 1100.0000000000002) before rounding up.
+    const ms = Math.ceil(Number((Number(text) * 1000).toPrecision(12)));
+    return Number.isFinite(ms) ? Math.min(ms, MAX_PARSED_RETRY_AFTER_MS) : MAX_PARSED_RETRY_AFTER_MS;
+  }
 
+  if (!CLOCK_TIME.test(text)) return null;
   const date = Date.parse(text);
   if (Number.isNaN(date)) return null;
-  return Math.max(0, date - now);
+  return Math.min(Math.max(0, date - now), MAX_PARSED_RETRY_AFTER_MS);
 }
 
 /**
@@ -1206,14 +1242,14 @@ export class HttpClient {
       : new HttpsProxyAgent(proxyUrl);
   }
 
-  async get<T = any>(url: string, config?: AxiosRequestConfig): Promise<AxiosResponse<T>> {
+  async get<T = any>(url: string, config?: CrawlRequestConfig): Promise<AxiosResponse<T>> {
     return this.request<T>({ ...config, method: 'GET', url });
   }
 
   async post<T = any>(
     url: string,
     data?: any,
-    config?: AxiosRequestConfig,
+    config?: CrawlRequestConfig,
   ): Promise<AxiosResponse<T>> {
     return this.request<T>({ ...config, method: 'POST', url, data });
   }
@@ -1239,7 +1275,7 @@ export class HttpClient {
    * the response interceptors, so its Set-Cookie headers are replayed into this
    * client's jar here (a no-op without a jar).
    */
-  async request<T = any>(config: AxiosRequestConfig): Promise<AxiosResponse<T>> {
+  async request<T = any>(config: CrawlRequestConfig): Promise<AxiosResponse<T>> {
     return this.send<T>(config, 0);
   }
 
@@ -1249,7 +1285,7 @@ export class HttpClient {
    * policy (Spec 1715 audit A0, `followDeferredRedirect`).
    */
   private async send<T = any>(config: AxiosRequestConfig, redirectHops: number): Promise<AxiosResponse<T>> {
-    const { crawl: requestCrawl, ...axiosConfig } = config as CrawlRequestConfig;
+    const { crawl: requestCrawl, rawCapture, ...axiosConfig } = config as CrawlRequestConfig;
     const ctx = getScrapeContext();
     const target = resolveTargetUrl(axiosConfig);
     const resolution = this.resolveCrawl(target?.hostname, ctx, requestCrawl);
@@ -1278,6 +1314,7 @@ export class HttpClient {
       identity,
       ctx,
       requestCrawl,
+      rawCapture,
       redirectHops,
     };
     // A re-issued redirect hop (Spec 1715 audit A0) never consults the memo: the
@@ -1415,8 +1452,11 @@ export class HttpClient {
           })));
 
     // Spec 5161 — read the capture sink once per call; AsyncLocalStorage
-    // keeps it in scope across the awaits below.
+    // keeps it in scope across the awaits below. A token / auth call (the
+    // plugin's `rawCapture: false`, or a URL that looks like one) is recorded
+    // without its request or response body.
     const sink = getRawCapture();
+    const withheld = sink ? rawCaptureWithholdReason(target?.href ?? axiosConfig.url, plan.rawCapture) : undefined;
 
     for (let attempt = 0; ; attempt++) {
       const release = bucket ? await limiter.acquire(bucket, limits) : undefined;
@@ -1428,16 +1468,19 @@ export class HttpClient {
         : {};
       // Spec 5161 — one capture entry per attempt; the sink itself is read once
       // per call (AsyncLocalStorage keeps it in scope across the awaits).
+      // `pushRawEntry` redacts the URL and scrubs secret values itself.
       const entry = sink
         ? pushRawEntry(sink, {
             attempt,
             method: (axiosConfig.method ?? 'GET').toUpperCase(),
-            url: axiosConfig.url ? redactUrl(axiosConfig.url) : '(no url)',
+            url: axiosConfig.url ?? '(no url)',
             status: null,
             elapsed_ms: 0,
             body_bytes: 0,
             truncated: false,
-            request_body: captureRequestBody(axiosConfig.data),
+            ...(withheld
+              ? { bodies_withheld: withheld }
+              : { request_body: captureRequestBody(axiosConfig.data, sink) }),
           })
         : null;
       const startedAt = Date.now();
@@ -1698,6 +1741,7 @@ export class HttpClient {
     }
     if (hop.crossOrigin) delete next.auth;
     if (plan.requestCrawl && typeof plan.requestCrawl === 'object') next.crawl = plan.requestCrawl;
+    if (plan.rawCapture === false) next.rawCapture = false;
     this.logger.debug(
       `${this.describeRequest(config)} redirects (${hop.status ?? '3xx'}) to ${this.redactUrl(hop.href)}; ` +
         `re-issued under its own crawl policy (hop ${hop.hops}, ${CRAWL_EXTRA_ENV.PACE_REDIRECTS})`,
@@ -2135,6 +2179,10 @@ export class HttpClient {
   /**
    * Spec 5161 — record a settled response into the capture sink. Non-2xx
    * never reaches here (axios throws), so this handles success bodies only.
+   * `updateRawEntry` / `retainBody` redact and scrub everything they store
+   * (follow-redirects' `responseUrl` carries the serialized `params` and any
+   * userinfo, so `final_url` needs it as much as `url`), and keep no body for
+   * an entry with `bodies_withheld`.
    */
   private recordCapturedResponse(
     sink: RawCaptureSink,
@@ -2142,13 +2190,13 @@ export class HttpClient {
     response: AxiosResponse,
     startedAt: number,
   ): void {
-    entry.status = response.status;
-    entry.elapsed_ms = Date.now() - startedAt;
-    entry.content_type = headerString(response, 'content-type');
     const finalUrl = response.request?.res?.responseUrl as string | undefined;
-    if (finalUrl && finalUrl !== entry.url) {
-      entry.final_url = redactUrl(finalUrl);
-    }
+    updateRawEntry(sink, entry, {
+      status: response.status,
+      elapsed_ms: Date.now() - startedAt,
+      content_type: headerString(response, 'content-type'),
+      ...(finalUrl ? { final_url: finalUrl } : {}),
+    });
     retainBody(sink, entry, normalizeBody(response.data, entry.content_type));
   }
 
@@ -2159,20 +2207,23 @@ export class HttpClient {
     error: any,
     startedAt: number,
   ): void {
-    entry.elapsed_ms = Date.now() - startedAt;
-    const response = error.response as AxiosResponse | undefined;
-    if (response) {
-      entry.status = response.status;
-      entry.content_type = headerString(response, 'content-type');
-      const finalUrl = response.request?.res?.responseUrl as string | undefined;
-      if (finalUrl && finalUrl !== entry.url) {
-        entry.final_url = redactUrl(finalUrl);
-      }
-      // Error payloads usually carry the actual diagnostic — capture the body.
-      retainBody(sink, entry, normalizeBody(response.data, entry.content_type));
-    }
     const message = typeof error?.message === 'string' ? error.message : String(error);
-    entry.error = sanitizeErrorText(message);
+    const response = error?.response as AxiosResponse | undefined;
+    if (!response) {
+      updateRawEntry(sink, entry, { elapsed_ms: Date.now() - startedAt, error: message });
+      return;
+    }
+    const finalUrl = response.request?.res?.responseUrl as string | undefined;
+    updateRawEntry(sink, entry, {
+      elapsed_ms: Date.now() - startedAt,
+      status: response.status,
+      content_type: headerString(response, 'content-type'),
+      ...(finalUrl ? { final_url: finalUrl } : {}),
+      error: message,
+    });
+    // Error payloads usually carry the actual diagnostic — capture the body,
+    // redacted: a failed token exchange can echo the submitted client_secret.
+    retainBody(sink, entry, normalizeBody(response.data, entry.content_type));
   }
 
   /** `Retry-After` as milliseconds: delta-seconds or an HTTP-date. Null when absent/unparseable. */

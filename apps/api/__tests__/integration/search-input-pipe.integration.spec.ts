@@ -103,6 +103,18 @@ describe('GraphQL searchJobs input through the production ValidationPipe (Spec 1
   const gql = (query: string) =>
     request(app.getHttpServer()).post('/graphql').send({ query }).set('Content-Type', 'application/json');
 
+  it('answers 413 when the body is over the size limit', async () => {
+    const res = await gql(`{ __typename } # ${'a'.repeat(200 * 1024)}`);
+    expect(res.status).toBe(413);
+    expect(res.body).toMatchObject({ statusCode: 413, detail: 'request entity too large' });
+  });
+
+  it('answers 415 when the body has an unsupported charset', async () => {
+    const res = await gql('{ __typename }').set('Content-Type', 'application/json; charset=foo');
+    expect(res.status).toBe(415);
+    expect(res.body).toMatchObject({ statusCode: 415, detail: 'unsupported charset "FOO"' });
+  });
+
   it('applies the careerLevels filter (fails closed, not open)', async () => {
     const res = await gql(`{
       searchJobs(input: { searchTerm: "engineer", careerLevels: ["principal"] }) {
@@ -167,20 +179,21 @@ describe('GraphQL searchJobs input through the production ValidationPipe (Spec 1
     });
   });
 
-  it('keeps the lenient GraphQL rules for country and descriptionFormat (Spec 1689; Spec 1730 §12.6)', async () => {
-    // Both fields now reach JobsService. They follow the GraphQL rules Spec 1689 put on develop,
-    // not the REST enums: `country` takes a Country value, a name / alias or an ISO alpha-2 code
+  it('keeps the lenient GraphQL country rule and maps descriptionFormat "text" to plain (Spec 1689; T-2523)', async () => {
+    // Both fields now reach JobsService. `country` follows the GraphQL rule Spec 1689 put on
+    // develop, not the REST enum: it takes a Country value, a name / alias or an ISO alpha-2 code
     // and is resolved to a Country BEFORE any plugin sees it (a raw "DE" used to make
     // getIndeedDomain throw); an unrecognised country is dropped, not rejected.
-    // `descriptionFormat` is any string: a value outside markdown / plain reaches the plugins
-    // as-is, and they leave the description unconverted, as for html.
+    // `descriptionFormat` (T-2523) takes markdown / html / plain plus the documented alias "text",
+    // which reaches the plugins as plain. It used to be any string, and the plugins left every
+    // value outside markdown / plain unconverted, so "text" got raw HTML.
     const code = await gql(
       `{ searchJobs(input: { searchTerm: "engineer", country: "DE", descriptionFormat: "text" }) { count } }`,
     );
     expect(code.body.errors).toBeUndefined();
     expect(code.body.data.searchJobs.count).toBe(2);
     expect(jobsService.searchJobsWithDiagnostics.mock.calls[0]![0]).toEqual(
-      expect.objectContaining({ country: 'GERMANY', descriptionFormat: 'text' }),
+      expect.objectContaining({ country: 'GERMANY', descriptionFormat: 'plain' }),
     );
 
     const unknown = await gql(`{ searchJobs(input: { searchTerm: "engineer", country: "Atlantis" }) { count } }`);
@@ -195,6 +208,17 @@ describe('GraphQL searchJobs input through the production ValidationPipe (Spec 1
     expect(jobsService.searchJobsWithDiagnostics.mock.calls[2]![0]).toEqual(
       expect.objectContaining({ country: 'GERMANY', descriptionFormat: 'plain' }),
     );
+  });
+
+  it('rejects an unknown descriptionFormat with BAD_REQUEST before scraping (T-2523)', async () => {
+    const res = await gql(`{ searchJobs(input: { searchTerm: "engineer", descriptionFormat: "md" }) { count } }`);
+
+    expect(res.body.data).toBeNull();
+    expect(res.body.errors).toHaveLength(1);
+    const [error] = res.body.errors;
+    expect(error.extensions.code).toBe('BAD_REQUEST');
+    expect(JSON.stringify(error)).toMatch(/descriptionFormat/);
+    expect(jobsService.searchJobsWithDiagnostics).not.toHaveBeenCalled();
   });
 
   it('gives every SearchJobsInput field a class-validator decorator (whitelist keeps it)', async () => {
@@ -229,6 +253,18 @@ describe('GraphQL searchJobs input through the production ValidationPipe (Spec 1
       expect(res.status).toBe(400);
       expect(JSON.stringify(res.body)).toMatch(/careerLevels/);
       expect(jobsService.searchJobsWithDiagnostics).not.toHaveBeenCalled();
+    });
+
+    it('answers 413 when the body is over the size limit', async () => {
+      const res = await search({ searchTerm: 'a'.repeat(200 * 1024) });
+      expect(res.status).toBe(413);
+      expect(res.body).toMatchObject({ statusCode: 413, detail: 'request entity too large' });
+    });
+
+    it('answers 415 when the body has an unsupported charset', async () => {
+      const res = await search({ searchTerm: 'engineer' }).set('Content-Type', 'application/json; charset=foo');
+      expect(res.status).toBe(415);
+      expect(res.body).toMatchObject({ statusCode: 415, detail: 'unsupported charset "FOO"' });
     });
   });
 });
