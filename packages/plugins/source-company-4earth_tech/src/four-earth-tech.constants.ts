@@ -4,8 +4,26 @@ export const FOUR_EARTH_TECH_CAREERS_URL = `${FOUR_EARTH_TECH_ORIGIN}/careers`;
 export const FOUR_EARTH_TECH_DEFAULT_TIMEOUT_SECONDS = 30;
 /** Careers chunk referenced by the page shell (modulepreload link or script src). */
 export const FOUR_EARTH_TECH_CHUNK_RE = /(?:src|href)="(\/assets\/Careers-[a-z0-9]+\.js)"/i;
+/** Basename of an eligible 4Earth careers JS module. */
+export const FOUR_EARTH_TECH_MODULE_FILENAME_RE = /^Careers-[a-z0-9_-]+\.js$/i;
+/** `<script ... src="...">` tag attribute in the careers shell. */
+export const FOUR_EARTH_TECH_SCRIPT_SRC_RE = /<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi;
+/** `<link ... href="...">` tag in the careers shell (filtered to modulepreload/script). */
+export const FOUR_EARTH_TECH_LINK_TAG_RE = /<link\b[^>]*>/gi;
+/** `<a ... href="...">` tag in the careers shell for public job detail links. */
+export const FOUR_EARTH_TECH_ANCHOR_HREF_RE = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
+/** Public job detail path on 4earth.tech: `/careers/<slug>`. */
+export const FOUR_EARTH_TECH_DETAIL_PATH_RE = /^\/careers\/([a-z0-9][a-z0-9_-]*)\/?$/i;
+/** Static `import ... from "..."` or `export ... from "..."` in a Careers module (bounded to stay linear). */
+export const FOUR_EARTH_TECH_STATIC_FROM_RE =
+  /\b(?:import|export)(?:\s+|(?=[{*]))[^"';\n\r]{0,200}?\bfrom\s*["']([^"']+)["']/g;
+/** Side-effect static `import "..."` in a Careers module. */
+export const FOUR_EARTH_TECH_SIDE_EFFECT_IMPORT_RE = /\bimport\s*["']([^"']+)["']/g;
 /** Start of the embedded jobs array: `=[{id:"…"` — the binding name is minified. */
-export const FOUR_EARTH_TECH_JOBS_ARRAY_RE = /=\s*\[\{id:/;
+export const FOUR_EARTH_TECH_JOBS_ARRAY_RE = /=\s*\[\s*\{\s*id\s*:/;
+/** Explicit empty jobs array binding in a Careers data module (e.g. `const E=[]`, `jobs:[]`). */
+export const FOUR_EARTH_TECH_EMPTY_JOBS_ARRAY_RE =
+  /(?:(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*\[\s*\]|\bjobs\s*[:=]\s*\[\s*\])/;
 /**
  * Hosts a caller-supplied `companyUrl` may point at — mirrors the plugin's
  * `companyDomains` (Spec 1689). Anything else is ignored in favour of

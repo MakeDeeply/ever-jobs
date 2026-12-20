@@ -109,19 +109,21 @@ describe('FourEarthTechService', () => {
     }
   });
 
-  it('returns an empty diagnostic when the shell has no chunk link', async () => {
+  it('returns a fetch_error diagnostic when the shell has no chunk link', async () => {
     respondWith('<html><body><main>no assets</main></body></html>');
     const res = await service.scrape(new ScraperInputDto({}));
     expect(res.jobs).toHaveLength(0);
-    expect(res.diagnostics?.reason).toBe('empty');
+    expect(res.diagnostics?.reason).toBe('fetch_error');
+    expect(res.diagnostics?.detail).toContain('no Careers-*.js module');
     expect(getMock).toHaveBeenCalledTimes(1);
   });
 
-  it('returns an empty diagnostic when the chunk has no jobs array', async () => {
+  it('returns a fetch_error diagnostic when the chunk has no jobs array', async () => {
     respondWith(careersHtml, 'const x=1;export{x};');
     const res = await service.scrape(new ScraperInputDto({}));
     expect(res.jobs).toHaveLength(0);
-    expect(res.diagnostics?.reason).toBe('empty');
+    expect(res.diagnostics?.reason).toBe('fetch_error');
+    expect(res.diagnostics?.detail).toContain('no jobs array found');
   });
 
   it('returns diagnostics when the fetch fails', async () => {
@@ -216,6 +218,297 @@ describe('FourEarthTechService', () => {
       const chunk = `const E=[{id:"a",title:"${'x'.repeat(1_000_001)}"}];`;
       respondWith(careersHtml, chunk);
       const res = await service.scrape(new ScraperInputDto({}));
+      expect(res.jobs).toHaveLength(0);
+      expect(res.diagnostics?.reason).toBe('fetch_error');
+      expect(res.diagnostics?.detail).toContain('unbalanced or exceeds size limit');
+    });
+  });
+
+  describe('multi-module careers bundle and completeness', () => {
+    const DISPLAY_URL = 'https://www.4earth.tech/assets/Careers-a5d4c960.js';
+    const DATA_URL = 'https://www.4earth.tech/assets/Careers-45dd1ad9.js';
+
+    const FOUR_JOBS_DATA = `const j=[
+      {id:"electrical-systems-engineer",title:"Electrical Systems Engineer",location:"Marietta, GA",type:"Full-time (Onsite)",mission:"Build power systems.",roleIntro:"Own controls.",roleSummary:"Design panels.",rolePoints:["PLC programming"],sections:[{heading:"What You Will Build",items:[{label:"Controls",text:"Industrial cabinets"}]}],whySection:"Clean water."},
+      {id:"process-engineer",title:"Process Engineer",location:"Marietta, GA",type:"Full-time (Onsite)",mission:"Scale filtration.",roleIntro:"Run pilot units.",roleSummary:"Optimize throughput.",rolePoints:["Mass balances"],sections:[],whySection:"Clean water."},
+      {id:"process-engineer-i",title:"Process Engineer I",location:"Marietta, GA",type:"Full-time (Onsite)",mission:"Support pilot ops.",roleIntro:"Assist commissioning.",roleSummary:"Collect process data.",rolePoints:["Field testing"],sections:[],whySection:"Clean water."},
+      {id:"mechanical-systems-engineer",title:"Mechanical Systems Engineer",location:"Marietta, GA",type:"Full-time (Onsite)",mission:"Design skids.",roleIntro:"Own CAD assemblies.",roleSummary:"Build modular frames.",rolePoints:["SolidWorks"],sections:[],whySection:"Clean water."}
+    ];export{j as jobs};`;
+
+    const DISPLAY_MODULE = `import{r as React}from"./react-vendor-91c466da.js";import{s as supa}from"./supabase-a2555f13.js";import{jobs as E}from"./Careers-45dd1ad9.js";export default function Careers(){return React.createElement("div",null,E.length,supa);}`;
+
+    function buildShell(moduleTags: string[], slugs = [
+      'electrical-systems-engineer',
+      'process-engineer',
+      'process-engineer-i',
+      'mechanical-systems-engineer',
+    ]): string {
+      const links = slugs
+        .map((slug) => `<a href="/careers/${slug}">View ${slug}</a>`)
+        .join('\n');
+      return `<!doctype html><html><head>
+        <script type="module" src="/assets/index-cf4ff67b.js"></script>
+        <link rel="modulepreload" href="/assets/react-vendor-91c466da.js">
+        <link rel="modulepreload" href="/assets/supabase-a2555f13.js">
+        <link rel="modulepreload" href="/assets/Home-a38e9ded.js">
+        <script src="https://assets.apollo.io/micro/website-tracker/tracker.iife.js"></script>
+        ${moduleTags.join('\n')}
+      </head><body><main>
+        <a href="/careers">All Careers</a>
+        ${links}
+      </main></body></html>`;
+    }
+
+    function mockUrls(responses: Record<string, string | Error>): void {
+      getMock.mockReset();
+      getMock.mockImplementation(async (url: string) => {
+        if (!(url in responses)) {
+          throw new Error(`Unexpected request: ${url}`);
+        }
+        const value = responses[url];
+        if (value instanceof Error) throw value;
+        return { data: value };
+      });
+    }
+
+    function expectFourCompleteJobs(res: Awaited<ReturnType<FourEarthTechService['scrape']>>): void {
+      expect(res.diagnostics).toBeUndefined();
+      expect(res.jobs).toHaveLength(4);
+      expect(res.jobs.map((j) => j.id)).toEqual([
+        '4earth_tech-electrical-systems-engineer',
+        '4earth_tech-process-engineer',
+        '4earth_tech-process-engineer-i',
+        '4earth_tech-mechanical-systems-engineer',
+      ]);
+      expect(res.jobs.map((j) => j.atsId)).toEqual([
+        'electrical-systems-engineer',
+        'process-engineer',
+        'process-engineer-i',
+        'mechanical-systems-engineer',
+      ]);
+      const ee = res.jobs[0];
+      expect(ee.title).toBe('Electrical Systems Engineer');
+      expect(ee.description).toContain('Build power systems.');
+      expect(ee.description).toContain('Controls: Industrial cabinets');
+      expect(ee.location?.city).toBe('Marietta');
+      expect(ee.location?.state).toBe('GA');
+      expect(ee.jobType).toEqual([JobType.FULL_TIME]);
+      expect(ee.employmentType).toBe('Full-time (Onsite)');
+      for (const job of res.jobs) {
+        const expectedUrl = `https://www.4earth.tech/careers/${job.atsId}`;
+        expect(job.jobUrl).toBe(expectedUrl);
+        expect(job.jobUrlDirect).toBe(expectedUrl);
+        expect(job.applyUrl).toBe(expectedUrl);
+      }
+    }
+
+    it('extracts all four jobs when display module precedes data module in HTML', async () => {
+      const shell = buildShell([
+        '<link rel="modulepreload" href="/assets/Careers-a5d4c960.js">',
+        '<link rel="modulepreload" href="/assets/Careers-45dd1ad9.js">',
+      ]);
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DISPLAY_URL]: DISPLAY_MODULE,
+        [DATA_URL]: FOUR_JOBS_DATA,
+      });
+
+      const res = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expectFourCompleteJobs(res);
+      expect(getMock.mock.calls.map((c) => c[0])).toEqual([
+        'https://www.4earth.tech/careers',
+        DISPLAY_URL,
+        DATA_URL,
+      ]);
+    });
+
+    it('extracts all four jobs and stops early when data module precedes display module', async () => {
+      const shell = buildShell([
+        '<link rel="modulepreload" href="/assets/Careers-45dd1ad9.js">',
+        '<link rel="modulepreload" href="/assets/Careers-a5d4c960.js">',
+      ]);
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DATA_URL]: FOUR_JOBS_DATA,
+        [DISPLAY_URL]: DISPLAY_MODULE,
+      });
+
+      const res = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expectFourCompleteJobs(res);
+      expect(getMock.mock.calls.map((c) => c[0])).toEqual([
+        'https://www.4earth.tech/careers',
+        DATA_URL,
+      ]);
+    });
+
+    it('discovers the data module via a relative static import from the display module', async () => {
+      const shell = buildShell([
+        '<script type="module" src="/assets/Careers-a5d4c960.js"></script>',
+      ]);
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DISPLAY_URL]: DISPLAY_MODULE,
+        [DATA_URL]: FOUR_JOBS_DATA,
+      });
+
+      const res = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expectFourCompleteJobs(res);
+      expect(getMock.mock.calls.map((c) => c[0])).toEqual([
+        'https://www.4earth.tech/careers',
+        DISPLAY_URL,
+        DATA_URL,
+      ]);
+    });
+
+    it('fetches repeated module references only once and deduplicates identical records', async () => {
+      const shell = buildShell([
+        '<link rel="modulepreload" href="/assets/Careers-a5d4c960.js">',
+        '<script type="module" src="/assets/Careers-a5d4c960.js"></script>',
+        '<link rel="modulepreload" href="/assets/Careers-45dd1ad9.js">',
+      ]);
+      const duplicatedData = FOUR_JOBS_DATA.replace(
+        '];export{j as jobs};',
+        ',{id:"process-engineer",title:"Process Engineer",location:"Marietta, GA",type:"Full-time (Onsite)",mission:"Scale filtration.",roleIntro:"Run pilot units.",roleSummary:"Optimize throughput.",rolePoints:["Mass balances"],sections:[],whySection:"Clean water."}];export{j as jobs};',
+      );
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DISPLAY_URL]: DISPLAY_MODULE,
+        [DATA_URL]: duplicatedData,
+      });
+
+      const res = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expectFourCompleteJobs(res);
+      expect(getMock.mock.calls.map((c) => c[0])).toEqual([
+        'https://www.4earth.tech/careers',
+        DISPLAY_URL,
+        DATA_URL,
+      ]);
+    });
+
+    it('reports a missing data module as failure rather than empty', async () => {
+      const shell = buildShell([
+        '<script type="module" src="/assets/Careers-a5d4c960.js"></script>',
+      ]);
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DISPLAY_URL]: DISPLAY_MODULE,
+        [DATA_URL]: new Error('Request failed with status code 404'),
+      });
+
+      const res = await service.scrape(new ScraperInputDto({}));
+      expect(res.jobs).toHaveLength(0);
+      expect(res.diagnostics?.reason).toBe('fetch_error');
+      expect(res.diagnostics?.detail).toContain('Careers-45dd1ad9.js');
+      expect(res.diagnostics?.detail).toContain('0 of 4 expected');
+    });
+
+    it('reports a malformed jobs array as failure rather than empty', async () => {
+      const shell = buildShell(['<script type="module" src="/assets/Careers-45dd1ad9.js"></script>'], []);
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DATA_URL]: 'const j=[{id:"electrical-systems-engineer",title:"Unclosed',
+      });
+
+      const res = await service.scrape(new ScraperInputDto({}));
+      expect(res.jobs).toHaveLength(0);
+      expect(res.diagnostics?.reason).toBe('fetch_error');
+      expect(res.diagnostics?.detail).toContain('Careers-45dd1ad9.js');
+    });
+
+    it('returns usable jobs with an incomplete diagnostic when the fourth job is missing', async () => {
+      const shell = buildShell(['<script type="module" src="/assets/Careers-45dd1ad9.js"></script>']);
+      const threeJobsData = `const j=[
+        {id:"electrical-systems-engineer",title:"Electrical Systems Engineer",location:"Marietta, GA",type:"Full-time (Onsite)"},
+        {id:"process-engineer",title:"Process Engineer",location:"Marietta, GA",type:"Full-time (Onsite)"},
+        {id:"process-engineer-i",title:"Process Engineer I",location:"Marietta, GA",type:"Full-time (Onsite)"}
+      ];export{j as jobs};`;
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DATA_URL]: threeJobsData,
+      });
+
+      const res = await service.scrape(new ScraperInputDto({}));
+      expect(res.jobs).toHaveLength(3);
+      expect(res.diagnostics?.reason).toBe('fetch_error');
+      expect(res.diagnostics?.detail).toContain('received 3 of 4 expected');
+      expect(res.diagnostics?.detail).toContain('mechanical-systems-engineer');
+    });
+
+    it('preserves the failure diagnostic when filters remove all usable jobs from an incomplete crawl', async () => {
+      const shell = buildShell(['<script type="module" src="/assets/Careers-45dd1ad9.js"></script>']);
+      const threeJobsData = `const j=[
+        {id:"electrical-systems-engineer",title:"Electrical Systems Engineer",location:"Marietta, GA",type:"Full-time (Onsite)"},
+        {id:"process-engineer",title:"Process Engineer",location:"Marietta, GA",type:"Full-time (Onsite)"},
+        {id:"process-engineer-i",title:"Process Engineer I",location:"Marietta, GA",type:"Full-time (Onsite)"}
+      ];export{j as jobs};`;
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DATA_URL]: threeJobsData,
+      });
+
+      const res = await service.scrape(new ScraperInputDto({ searchTerm: 'mechanical' }));
+      expect(res.jobs).toHaveLength(0);
+      expect(res.diagnostics?.reason).toBe('fetch_error');
+      expect(res.diagnostics?.detail).toContain('mechanical-systems-engineer');
+    });
+
+    it('reports conflicting records for the same native id as incomplete', async () => {
+      const shell = buildShell(['<script type="module" src="/assets/Careers-45dd1ad9.js"></script>'], [
+        'electrical-systems-engineer',
+      ]);
+      const conflictingData = `const j=[
+        {id:"electrical-systems-engineer",title:"Electrical Systems Engineer",location:"Marietta, GA",type:"Full-time"},
+        {id:"electrical-systems-engineer",title:"Lead Electrical Engineer",location:"Marietta, GA",type:"Full-time"}
+      ];export{j as jobs};`;
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DATA_URL]: conflictingData,
+      });
+
+      const res = await service.scrape(new ScraperInputDto({}));
+      expect(res.jobs).toHaveLength(1);
+      expect(res.diagnostics?.reason).toBe('fetch_error');
+      expect(res.diagnostics?.detail).toContain('conflicting records for id "electrical-systems-engineer"');
+    });
+
+    it('refuses external Careers-*.js static imports without fetching them', async () => {
+      const shell = buildShell(['<script type="module" src="/assets/Careers-a5d4c960.js"></script>']);
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DISPLAY_URL]: 'import{jobs as E}from"https://evil.example/assets/Careers-45dd1ad9.js";export{E};',
+      });
+
+      const res = await service.scrape(new ScraperInputDto({}));
+      expect(res.jobs).toHaveLength(0);
+      expect(res.diagnostics?.reason).toBe('fetch_error');
+      expect(res.diagnostics?.detail).toContain('refused external import');
+      expect(res.diagnostics?.detail).toContain('evil.example');
+      expect(getMock.mock.calls.map((c) => c[0])).toEqual([
+        'https://www.4earth.tech/careers',
+        DISPLAY_URL,
+      ]);
+    });
+
+    it('returns empty only when a recognized module explicitly confirms zero openings', async () => {
+      const shell = buildShell(['<script type="module" src="/assets/Careers-45dd1ad9.js"></script>'], []);
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DATA_URL]: 'const E=[];export{E as jobs};',
+      });
+
+      const res = await service.scrape(new ScraperInputDto({}));
+      expect(res.jobs).toHaveLength(0);
+      expect(res.diagnostics?.reason).toBe('empty');
+    });
+
+    it('returns empty when caller filters match zero jobs on a complete crawl', async () => {
+      const shell = buildShell(['<script type="module" src="/assets/Careers-45dd1ad9.js"></script>']);
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DATA_URL]: FOUR_JOBS_DATA,
+      });
+
+      const res = await service.scrape(new ScraperInputDto({ searchTerm: 'nonexistent-role' }));
       expect(res.jobs).toHaveLength(0);
       expect(res.diagnostics?.reason).toBe('empty');
     });
