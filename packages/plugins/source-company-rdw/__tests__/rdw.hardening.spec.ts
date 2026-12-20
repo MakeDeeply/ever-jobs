@@ -388,5 +388,20 @@ describe('RdwService — navigation hardening', () => {
       expect(second.jobs).toHaveLength(3);
       expect(second.diagnostics).toBeUndefined();
     });
+
+    it('reports a diagnostic rather than empty when page 1 has 0 cards but advertises a next page', async () => {
+      const html = `<!doctype html><html><body>
+        <div aria-label="Jobs search results"></div>
+        <nav aria-label="Pagination">
+          <a aria-current="page" href="/jobs/search?page=1">1</a>
+          <a rel="next" href="/jobs/search?page=2">Next</a>
+        </nav></body></html>`;
+
+      (service as any).fetchHtml = jest.fn(async () => html);
+      const result = await service.scrape(new ScraperInputDto({}));
+      expect(result.jobs).toEqual([]);
+      expect(result.diagnostics?.reason).toBe('fetch_error');
+      expect(result.diagnostics?.detail).toContain('search page 1 returned 0 cards');
+    });
   });
 });

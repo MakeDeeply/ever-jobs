@@ -375,7 +375,11 @@ export class RdwService implements IScraper, OnModuleDestroy {
           issues.push('search page 1 missing expected listing markup');
           break;
         }
-        if (pageNum === 1 && (expectedTotal === null || expectedTotal === 0)) {
+        if (
+          pageNum === 1 &&
+          !parsed.hasNext &&
+          (expectedTotal === null || expectedTotal === 0)
+        ) {
           break;
         }
         issues.push(`search page ${pageNum} returned 0 cards`);
