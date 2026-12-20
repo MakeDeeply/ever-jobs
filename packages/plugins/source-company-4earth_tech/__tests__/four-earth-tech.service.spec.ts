@@ -501,6 +501,21 @@ describe('FourEarthTechService', () => {
       expect(res.diagnostics?.reason).toBe('empty');
     });
 
+    it('does not mistake an unrelated local empty array in a display module for zero openings', async () => {
+      const shell = buildShell(['<script type="module" src="/assets/Careers-a5d4c960.js"></script>'], []);
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DISPLAY_URL]:
+          'import{r as React}from"./react-vendor-91c466da.js";' +
+          'export default function Careers(){const filters=[];return React.createElement("div",null,filters);}',
+      });
+
+      const res = await service.scrape(new ScraperInputDto({}));
+      expect(res.jobs).toHaveLength(0);
+      expect(res.diagnostics?.reason).toBe('fetch_error');
+      expect(res.diagnostics?.detail).toContain('no jobs array found');
+    });
+
     it('returns empty when caller filters match zero jobs on a complete crawl', async () => {
       const shell = buildShell(['<script type="module" src="/assets/Careers-45dd1ad9.js"></script>']);
       mockUrls({

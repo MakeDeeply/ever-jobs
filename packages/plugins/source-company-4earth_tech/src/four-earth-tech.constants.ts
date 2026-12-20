@@ -21,9 +21,11 @@ export const FOUR_EARTH_TECH_STATIC_FROM_RE =
 export const FOUR_EARTH_TECH_SIDE_EFFECT_IMPORT_RE = /\bimport\s*["']([^"']+)["']/g;
 /** Start of the embedded jobs array: `=[{id:"…"` — the binding name is minified. */
 export const FOUR_EARTH_TECH_JOBS_ARRAY_RE = /=\s*\[\s*\{\s*id\s*:/;
-/** Explicit empty jobs array binding in a Careers data module (e.g. `const E=[]`, `jobs:[]`). */
-export const FOUR_EARTH_TECH_EMPTY_JOBS_ARRAY_RE =
-  /(?:(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*\[\s*\]|\bjobs\s*[:=]\s*\[\s*\])/;
+/** Explicit empty jobs array binding (e.g. `export const jobs=[]`, `jobs:[]`, `jobs=[]`). */
+export const FOUR_EARTH_TECH_EMPTY_JOBS_ARRAY_RE = /\bjobs\s*[:=]\s*\[\s*\]/;
+/** Standalone minified Careers data module exporting a single empty array (e.g. `const E=[];export{E as jobs};`). */
+export const FOUR_EARTH_TECH_EMPTY_DATA_MODULE_RE =
+  /^\s*(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*\[\s*\]\s*;?\s*(?:export\s*(?:default\s+[A-Za-z_$][\w$]*|\{[^}]*\})\s*;?\s*)?$/;
 /**
  * Hosts a caller-supplied `companyUrl` may point at — mirrors the plugin's
  * `companyDomains` (Spec 1689). Anything else is ignored in favour of

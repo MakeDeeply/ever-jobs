@@ -24,6 +24,7 @@ import {
   FOUR_EARTH_TECH_COMPANY_NAME,
   FOUR_EARTH_TECH_DEFAULT_TIMEOUT_SECONDS,
   FOUR_EARTH_TECH_DETAIL_PATH_RE,
+  FOUR_EARTH_TECH_EMPTY_DATA_MODULE_RE,
   FOUR_EARTH_TECH_EMPTY_JOBS_ARRAY_RE,
   FOUR_EARTH_TECH_JOBS_ARRAY_RE,
   FOUR_EARTH_TECH_LINK_TAG_RE,
@@ -401,9 +402,7 @@ export class FourEarthTechService implements IScraper {
   private parseJobsArrayDetailed(src: string): ParsedJobsArray {
     const m = FOUR_EARTH_TECH_JOBS_ARRAY_RE.exec(src);
     if (!m) {
-      return FOUR_EARTH_TECH_EMPTY_JOBS_ARRAY_RE.test(src)
-        ? { kind: 'empty_array' }
-        : { kind: 'absent' };
+      return this.isExplicitEmptyJobsArray(src) ? { kind: 'empty_array' } : { kind: 'absent' };
     }
     const openIdx = src.indexOf('[', m.index);
     const arrayText = this.balancedSlice(src, openIdx);
@@ -435,6 +434,19 @@ export class FourEarthTechService implements IScraper {
       };
     }
     return { kind: 'found', entries, invalidCount };
+  }
+
+  private isExplicitEmptyJobsArray(src: string): boolean {
+    if (FOUR_EARTH_TECH_EMPTY_JOBS_ARRAY_RE.test(src)) return true;
+    if (FOUR_EARTH_TECH_EMPTY_DATA_MODULE_RE.test(src)) return true;
+    const declRe = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\[\s*\]/g;
+    let match: RegExpExecArray | null;
+    while ((match = declRe.exec(src)) !== null) {
+      const ident = match[1];
+      const exportAsJobs = new RegExp(`\\bexport\\s*\\{[^}]*\\b${ident}\\s+as\\s+jobs\\b`);
+      if (exportAsJobs.test(src)) return true;
+    }
+    return false;
   }
 
   private parseEntry(objText: string): FourEarthJobEntry | null {
