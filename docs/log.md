@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-12-20 — Spec 5148 (Phase 2) — 4Earth multi-module discovery and completeness diagnostics
+
+**Change:** Updated `source-company-4earth_tech` to discover careers entry scripts and imported JS modules across the careers shell, read all discovered jobs modules (including on linkless pages), reconcile listed `/careers/<slug>` detail links against parsed job entries, populate per-job `jobUrl`/`jobUrlDirect`/`applyUrl` when detail links exist, and return failure/incomplete diagnostics instead of `empty` when modules or linked details are missing. Added `apps/api/src/jobs/__tests__/partial-source-cache.spec.ts` covering partial-source REST/GraphQL non-caching and retry recovery.
+
+**Files:** `packages/plugins/source-company-4earth_tech/src/{four-earth-tech.constants.ts,four-earth-tech.service.ts}`, `packages/plugins/source-company-4earth_tech/__tests__/four-earth-tech.service.spec.ts`, `apps/api/src/jobs/__tests__/partial-source-cache.spec.ts`, `.specify/specs/5148-source-company-4earth_tech/{spec.md,plan.md,tasks.md}`, `docs/index.md`, `docs/log.md`.
+
 ## 2026-12-14 — Move to NestJS 12, zod 4, Nx 24 and TypeScript 6
 
 **Why.** The 15 security alerts left open on 2026-12-13 each needed a major version: `zod`, `@graphql-tools/utils`, `nx`, `css-what`, `glob` and `minimatch`.
