@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-12-20 — Spec 5148 (Phase 2) — 4Earth multi-module discovery, completeness diagnostics, and GraphQL cache guard
+
+**Change:** Updated `source-company-4earth_tech` to handle split `Careers-*.js` bundles where the display module imports the jobs array from a second careers module. Collects all `Careers-*.js` script/modulepreload URLs from the careers shell, follows direct static relative imports of `Careers-*.js` modules (host-pinned to `4earth.tech`, fetched at most once, stopping once jobs are accounted for, ignoring vendor/analytics scripts), extracts distinct `/careers/<slug>` detail links for `jobUrl`/`jobUrlDirect`/`applyUrl` (retaining `/careers` for the older inline layout), deduplicates identical records, and surfaces missing modules, malformed literals, missing linked IDs, conflicting IDs, and refused external imports as failure/incomplete diagnostics rather than `empty`. Added the single-source non-`ok`/non-`empty` cache guard to `JobsResolver` to match `JobsController` so a partial or failed single-source harvest is never cached.
+
+**Files:** `packages/plugins/source-company-4earth_tech/src/{four-earth-tech.constants.ts,four-earth-tech.service.ts}`, `packages/plugins/source-company-4earth_tech/__tests__/four-earth-tech.service.spec.ts`, `apps/api/src/jobs/jobs.resolver.ts`, `apps/api/src/jobs/__tests__/{jobs.resolver.cache-bound.spec.ts,partial-source-cache.spec.ts}`, `.specify/specs/5148-source-company-4earth_tech/{spec.md,plan.md,tasks.md}`, `docs/index.md`, `docs/log.md`.
+
+**Validation:** 4 Jest suites (46 tests) passing (`four-earth-tech.service.spec.ts`, `jobs.resolver.cache-bound.spec.ts`, `partial-source-cache.spec.ts`, `jobs.controller.cache-lru.spec.ts`); `npx tsc --project tsconfig.typecheck.json --noEmit` and `npm run lint:docs` clean.
+
+---
+
 ## 2026-10-10 — Spec 5175 — Factorial board apex rebrand (`factorialhr.com` → `factorial.com`) + first unit suite
 
 **Change:** Factorial rebranded its tenant career-board domain: `{slug}.factorialhr.com` now 301-redirects to `{slug}.factorial.com`, and `data-job-postings-url` values on the index page are absolute on the new apex. Verified live 2026-10-10 (`jobs-tendencys`). `FACTORIAL_APEX` is now `factorial.com`; the single `FACTORIAL_HOST_TEMPLATE` became ordered `FACTORIAL_HOST_TEMPLATES` — the canonical apex is tried first and the legacy (301-redirecting) sub-domain kept as a fallback for lagging tenants; the sitemap is fetched from whichever host served the index. The e2e spec's stale `jobUrl.includes('factorialhr.com')` literal (the observed CI break) is replaced by a `/job_posting/` path-shape assertion — custom-domain tenants make any host literal brittle. No field-mapping changes: `dedupKey` is `company|title|location` and `atsId` is the numeric path token, so legacy jobs keep their keys. Constants/types/e2e docblocks updated to the new apex.

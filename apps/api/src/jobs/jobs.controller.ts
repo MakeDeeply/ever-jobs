@@ -652,12 +652,15 @@ export class JobsController {
       // repeat call returns it instead of re-scraping. Single-source only —
       // on a fan-out at least one failure is normal (e.g. browser_unavailable
       // on browser-less deployments), so a wide rule would disable caching.
-      const failedSingleSource =
-        perSource.length === 1 && !['ok', 'empty'].includes(perSource[0].reason);
+      const singleSourceSites = new Set(perSource.map((d) => d.site));
+      const failedSingleSourceReason =
+        singleSourceSites.size === 1
+          ? perSource.find((d) => !['ok', 'empty'].includes(d.reason))?.reason
+          : undefined;
       if (completeness?.complete === false) {
         this.logger.log(`Not caching an incomplete crawl (${completeness.stopReason})`);
-      } else if (failedSingleSource) {
-        this.logger.log(`Not caching a failed single-source result (${perSource[0].reason})`);
+      } else if (failedSingleSourceReason) {
+        this.logger.log(`Not caching a failed single-source result (${failedSingleSourceReason})`);
       } else if (isCacheableJobCount(rawJobs.length, cacheMaxJobs)) {
         await this.cacheService.set(cacheParams, toCachedSearch(rawJobs, completeness));
       } else {

@@ -38,4 +38,9 @@ Static-bundle company plugin (same two-fetch shape as
 
 ## Phases
 
-- Phase 1 (this change): plugin + tests + docs.
+- Phase 1: initial plugin + tests + docs.
+- Phase 2 (completeness & multi-module discovery): collect all
+  `Careers-*.js` chunks and direct static relative imports, reconcile
+  against distinct `/careers/<slug>` detail links, surface incomplete /
+  missing-module diagnostics instead of `empty`, and align
+  `JobsResolver` single-source cache skipping with `JobsController`.

@@ -152,9 +152,18 @@ export class JobsResolver {
       // Spec 1721 / FR-20 — like the REST path, an incomplete crawl (the
       // deadline or the job ceiling left sources unscraped) is served but never
       // cached: a retry within the TTL must get a fresh chance at those sources.
+      // Spec 5164 / 5148 — likewise a single-source failed or partial result
+      // must not poison the cache for subsequent retries.
       // Spec 1720 / FR-13 — and the same size bound.
+      const singleSourceSites = new Set(result.perSource.map((d) => d.site));
+      const failedSingleSourceReason =
+        singleSourceSites.size === 1
+          ? result.perSource.find((d) => !['ok', 'empty'].includes(d.reason))?.reason
+          : undefined;
       if (result.completeness?.complete === false) {
         this.logger.log(`Not caching an incomplete crawl (${result.completeness.stopReason})`);
+      } else if (failedSingleSourceReason) {
+        this.logger.log(`Not caching a failed single-source result (${failedSingleSourceReason})`);
       } else if (
         isCacheableJobCount(
           rawJobs.length,
