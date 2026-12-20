@@ -516,6 +516,36 @@ describe('FourEarthTechService', () => {
       expect(res.diagnostics?.detail).toContain('no jobs array found');
     });
 
+    it('reads all discovered jobs modules when the page has no detail links', async () => {
+      const secondDataUrl = 'https://www.4earth.tech/assets/Careers-778899aa.js';
+      const shell = buildShell(
+        [
+          '<script type="module" src="/assets/Careers-45dd1ad9.js"></script>',
+          '<link rel="modulepreload" href="/assets/Careers-778899aa.js">',
+        ],
+        [],
+      );
+      mockUrls({
+        'https://www.4earth.tech/careers': shell,
+        [DATA_URL]:
+          'const a=[{id:"electrical-systems-engineer",title:"Electrical Systems Engineer",location:"Los Angeles, CA",type:"Full-time"}];export{a as jobs};',
+        [secondDataUrl]:
+          'const b=[{id:"process-engineer",title:"Process Engineer",location:"Los Angeles, CA",type:"Full-time"}];export{b as jobs};',
+      });
+
+      const res = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expect(res.diagnostics).toBeUndefined();
+      expect(res.jobs.map((j) => j.atsId)).toEqual([
+        'electrical-systems-engineer',
+        'process-engineer',
+      ]);
+      expect(getMock.mock.calls.map((c) => c[0])).toEqual([
+        'https://www.4earth.tech/careers',
+        DATA_URL,
+        secondDataUrl,
+      ]);
+    });
+
     it('returns empty when caller filters match zero jobs on a complete crawl', async () => {
       const shell = buildShell(['<script type="module" src="/assets/Careers-45dd1ad9.js"></script>']);
       mockUrls({

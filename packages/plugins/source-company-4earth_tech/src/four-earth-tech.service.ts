@@ -137,14 +137,11 @@ export class FourEarthTechService implements IScraper {
     let failureReason: ScrapeReason | undefined;
 
     const jobsAccountedFor = (): boolean => {
-      if (!foundJobsArray) return false;
-      if (detailLinks.size > 0) {
-        for (const slug of detailLinks.keys()) {
-          if (!entriesById.has(slug)) return false;
-        }
-        return true;
+      if (!foundJobsArray || detailLinks.size === 0) return false;
+      for (const slug of detailLinks.keys()) {
+        if (!entriesById.has(slug)) return false;
       }
-      return entriesById.size > 0;
+      return true;
     };
 
     while (queue.length > 0) {
