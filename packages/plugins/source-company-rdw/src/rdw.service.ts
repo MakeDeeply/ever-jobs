@@ -887,12 +887,13 @@ export class RdwService implements IScraper, OnModuleDestroy {
       } catch {
         return;
       }
-      // Preserve query parameters from the board startUrl if not overridden.
+      // Preserve query parameters (including repeated keys) from the board startUrl if not overridden.
       try {
         const base = new URL(startUrl);
+        const existingKeys = new Set(resolved.searchParams.keys());
         base.searchParams.forEach((value, key) => {
-          if (key !== 'page' && !resolved.searchParams.has(key)) {
-            resolved.searchParams.set(key, value);
+          if (key !== 'page' && !existingKeys.has(key)) {
+            resolved.searchParams.append(key, value);
           }
         });
       } catch {

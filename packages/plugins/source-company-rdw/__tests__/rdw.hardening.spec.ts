@@ -403,5 +403,42 @@ describe('RdwService — navigation hardening', () => {
       expect(result.diagnostics?.reason).toBe('fetch_error');
       expect(result.diagnostics?.detail).toContain('search page 1 returned 0 cards');
     });
+
+    it('preserves repeated query parameters from companyUrl when following next-page links', async () => {
+      const page1 = `<!doctype html><html><body>
+        <div class="table-counts">Displaying <b>1 - 1</b> of <b>2</b> in total</div>
+        <div aria-label="Jobs search results">${card('/jobs/first-1', 'First Role', '1')}</div>
+        <nav aria-label="Pagination">
+          <a aria-current="page" href="/jobs/search?page=1">1</a>
+          <a rel="next" href="/jobs/search?page=2">Next</a>
+        </nav></body></html>`;
+      const page2 = `<!doctype html><html><body>
+        <div class="table-counts">Displaying <b>2 - 2</b> of <b>2</b> in total</div>
+        <div aria-label="Jobs search results">${card('/jobs/second-2', 'Second Role', '2')}</div>
+        <nav aria-label="Pagination">
+          <a aria-current="page" href="/jobs/search?page=2">2</a>
+        </nav></body></html>`;
+
+      const fetchedPages: string[] = [];
+      (service as any).fetchHtml = jest.fn(async (url: string) => {
+        if (url.includes('/jobs/search')) {
+          fetchedPages.push(url);
+          return url.includes('page=2') ? page2 : page1;
+        }
+        return DETAIL;
+      });
+
+      const result = await service.scrape(
+        new ScraperInputDto({
+          companyUrl: 'https://careers.rdw.com/jobs/search?dept=avionics&dept=propulsion',
+          resultsWanted: 50,
+        }),
+      );
+      expect(result.jobs).toHaveLength(2);
+      expect(fetchedPages).toEqual([
+        'https://careers.rdw.com/jobs/search?dept=avionics&dept=propulsion',
+        'https://careers.rdw.com/jobs/search?page=2&dept=avionics&dept=propulsion',
+      ]);
+    });
   });
 });
