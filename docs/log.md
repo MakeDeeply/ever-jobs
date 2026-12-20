@@ -11,6 +11,12 @@
 
 **Files:** `packages/plugins/source-company-4earth_tech/src/{four-earth-tech.constants.ts,four-earth-tech.service.ts}`, `packages/plugins/source-company-4earth_tech/__tests__/four-earth-tech.service.spec.ts`, `apps/api/src/jobs/__tests__/partial-source-cache.spec.ts`, `.specify/specs/5148-source-company-4earth_tech/{spec.md,plan.md,tasks.md}`, `docs/index.md`, `docs/log.md`.
 
+### Spec 5091 (Phase 2) — Redwire WAF challenge detection, completeness diagnostics, and retry resume
+
+**Change:** Hardened `source-company-rdw` so incomplete harvests are never mistaken for empty or complete boards. `fetchHtml()` inspects `BrowserPool.navigate()` response status/headers (`x-amzn-waf-action`, 401/403/407) alongside rendered HTML to detect AWS WAF and access challenges on both search and detail pages without falsely flagging normal HTTP 202 responses. `parseSearchPage()` and `hasNextPage()` read `.table-counts` alongside `nav[aria-label="Pagination"]`, preserve repeated query parameters, and surface missing-next-link, repeated-page, empty-page, and shortfall diagnostics when the board promises more jobs while accepting valid final pages without totals and honoring `unfilteredBudget()` subsets. Challenged detail pages are rejected before `toJobPost()` can fall back to card summaries, while legitimate detail pages without JSON-LD continue to work. Added bounded in-memory retry progress (`RDW_RETRY_PROGRESS_TTL_MS`, `RDW_RETRY_PROGRESS_MAX_ENTRIES`) cloning cached `JobPostDto` records, skipping broken missing-next pages, resetting on TTL expiry, forced refresh (`getRawCapture()`), or board/query/range conflicts, and discarding progress on completion.
+
+**Files:** `packages/plugins/source-company-rdw/src/{rdw.constants.ts,rdw.types.ts,rdw.service.ts}`, `packages/plugins/source-company-rdw/__tests__/{rdw.service.spec.ts,rdw.hardening.spec.ts}`, `.specify/specs/5091-source-company-rdw/{spec.md,plan.md,tasks.md}`, `docs/index.md`, `docs/log.md`.
+
 ## 2026-12-14 — Move to NestJS 12, zod 4, Nx 24 and TypeScript 6
 
 **Why.** The 15 security alerts left open on 2026-12-13 each needed a major version: `zod`, `@graphql-tools/utils`, `nx`, `css-what`, `glob` and `minimatch`.

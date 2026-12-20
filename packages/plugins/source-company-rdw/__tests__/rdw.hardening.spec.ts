@@ -25,8 +25,11 @@ describe('RdwService — navigation hardening', () => {
   }
 
   function searchPage(cards: string): string {
+    const countHtml = cards.trim()
+      ? 'Displaying <b>1 - 2</b> of <b>2</b> in total'
+      : 'Displaying <b>0</b> of <b>0</b> in total';
     return `<!doctype html><html><body><div aria-label="Jobs search results">${cards}</div>
-      <nav aria-label="Pagination">Displaying <b>1 - 2</b> of <b>2</b> in total</nav>
+      <nav aria-label="Pagination">${countHtml}</nav>
       </body></html>`;
   }
 
@@ -237,5 +240,205 @@ describe('RdwService — navigation hardening', () => {
 
     expect(fetched.filter((u) => !u.includes('/jobs/search'))).toHaveLength(2);
     expect(result.jobs.map((j) => j.title)).toEqual(['Structures Engineer']);
+  });
+
+  describe('WAF challenge inspection and pagination completeness', () => {
+    const AWS_WAF_CHALLENGE_HTML =
+      '<!doctype html><html><head><script src="https://abc.edge.sdk.awswaf.com/abc/challenge.js"></script></head>' +
+      '<body><div id="challenge-container"></div><noscript>JavaScript is disabled. Verify you are human.</noscript></body></html>';
+
+    it('detects an HTTP 202 AWS WAF challenge via BrowserPool.navigate() response + HTML', async () => {
+      const fakePage = {
+        goto: jest.fn(),
+        content: jest.fn().mockResolvedValue(AWS_WAF_CHALLENGE_HTML),
+        close: jest.fn().mockResolvedValue(undefined),
+      };
+      jest.spyOn(BrowserPool, 'getPage').mockResolvedValue(fakePage as any);
+      jest.spyOn(BrowserPool, 'navigate').mockResolvedValue({
+        status: () => 202,
+        headers: () => ({ 'x-amzn-waf-action': 'challenge' }),
+      } as any);
+
+      const result = await service.scrape(new ScraperInputDto({}));
+      expect(result.jobs).toEqual([]);
+      expect(result.diagnostics?.reason).toBe('blocked');
+      expect(result.diagnostics?.detail).toContain('search page 1');
+      expect(result.diagnostics?.detail).toContain('HTTP 202 AWS WAF challenge');
+    });
+
+    it('does not treat an HTTP 202 response with normal listing HTML as a challenge', async () => {
+      const validHtml = searchPage(
+        card('/jobs/good-role-1', 'Good Role', '1') +
+          card('/jobs/second-role-2', 'Second Role', '2'),
+      );
+      let currentUrl = '';
+      const fakePage = {
+        goto: jest.fn(),
+        content: jest.fn(async () =>
+          currentUrl.includes('/jobs/search') ? validHtml : DETAIL,
+        ),
+        close: jest.fn().mockResolvedValue(undefined),
+      };
+      jest.spyOn(BrowserPool, 'getPage').mockResolvedValue(fakePage as any);
+      jest.spyOn(BrowserPool, 'navigate').mockImplementation(async (_p, url) => {
+        currentUrl = url;
+        return {
+          status: () => 202,
+          headers: () => ({ 'content-type': 'text/html' }),
+        } as any;
+      });
+
+      const result = await service.scrape(new ScraperInputDto({}));
+      expect(result.jobs).toHaveLength(2);
+      expect(result.diagnostics).toBeUndefined();
+    });
+
+    it('rejects a challenged detail page before toJobPost() can substitute the card summary', async () => {
+      (service as any).fetchHtml = jest.fn(async (url: string) => {
+        if (url.includes('/jobs/search')) {
+          return searchPage(
+            card('/jobs/good-role-1', 'Good Role', '1') +
+              card('/jobs/challenged-role-2', 'Challenged Role', '2'),
+          );
+        }
+        if (url.includes('challenged-role-2')) {
+          return AWS_WAF_CHALLENGE_HTML;
+        }
+        return DETAIL;
+      });
+
+      const result = await service.scrape(new ScraperInputDto({}));
+      expect(result.jobs.map((j) => j.title)).toEqual(['Good Role']);
+      expect(result.diagnostics?.reason).toBe('blocked');
+      expect(result.diagnostics?.detail).toContain('1 of 2 detail requests failed');
+      expect(result.diagnostics?.detail).toContain('AWS WAF challenge');
+    });
+
+    it('stops without looping and reports a diagnostic on a repeated search page', async () => {
+      const page1Html = `<!doctype html><html><body>
+        <div class="table-counts">Displaying <b>1 - 2</b> of <b>4</b> in total</div>
+        <div aria-label="Jobs search results">
+          ${card('/jobs/first-1', 'First Role', '1')}
+          ${card('/jobs/second-2', 'Second Role', '2')}
+        </div>
+        <nav aria-label="Pagination">
+          <a aria-current="page" href="/jobs/search?page=1">1</a>
+          <a rel="next" href="/jobs/search?page=2">Next</a>
+        </nav></body></html>`;
+
+      const fetchedPages: string[] = [];
+      (service as any).fetchHtml = jest.fn(async (url: string) => {
+        if (url.includes('/jobs/search')) {
+          fetchedPages.push(url);
+          return page1Html;
+        }
+        return DETAIL;
+      });
+
+      const result = await service.scrape(new ScraperInputDto({ resultsWanted: 50 }));
+      expect(fetchedPages).toEqual([
+        'https://careers.rdw.com/jobs/search',
+        'https://careers.rdw.com/jobs/search?page=2',
+      ]);
+      expect(result.jobs).toHaveLength(2);
+      expect(result.diagnostics).toBeDefined();
+      expect(result.diagnostics?.detail).toContain('received 2 of 4 expected');
+    });
+
+    it('reports a diagnostic when pagination is missing a next link while jobs remain outstanding and recovers when restored', async () => {
+      const brokenPage1 = `<!doctype html><html><body>
+        <div class="table-counts">Displaying <b>1 - 2</b> of <b>3</b> in total</div>
+        <div aria-label="Jobs search results">
+          ${card('/jobs/first-1', 'First Role', '1')}
+          ${card('/jobs/second-2', 'Second Role', '2')}
+        </div>
+        <nav aria-label="Pagination">
+          <a aria-current="page" href="/jobs/search?page=1">1</a>
+          <span class="disabled">Next</span>
+        </nav></body></html>`;
+
+      const fixedPage1 = brokenPage1.replace(
+        '<span class="disabled">Next</span>',
+        '<a rel="next" href="/jobs/search?page=2">Next</a>',
+      );
+      const page2 = `<!doctype html><html><body>
+        <div class="table-counts">Displaying <b>3 - 3</b> of <b>3</b> in total</div>
+        <div aria-label="Jobs search results">
+          ${card('/jobs/third-3', 'Third Role', '3')}
+        </div>
+        <nav aria-label="Pagination">
+          <a aria-current="page" href="/jobs/search?page=2">2</a>
+        </nav></body></html>`;
+
+      let restored = false;
+      (service as any).fetchHtml = jest.fn(async (url: string) => {
+        if (url.includes('page=2')) return page2;
+        if (url.includes('/jobs/search')) return restored ? fixedPage1 : brokenPage1;
+        return DETAIL;
+      });
+
+      const first = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expect(first.jobs).toHaveLength(2);
+      expect(first.diagnostics?.reason).toBe('fetch_error');
+      expect(first.diagnostics?.detail).toContain('missing next page link');
+      expect(first.diagnostics?.detail).toContain('received 2 of 3 expected');
+
+      restored = true;
+      const second = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expect(second.jobs).toHaveLength(3);
+      expect(second.diagnostics).toBeUndefined();
+    });
+
+    it('reports a diagnostic rather than empty when page 1 has 0 cards but advertises a next page', async () => {
+      const html = `<!doctype html><html><body>
+        <div aria-label="Jobs search results"></div>
+        <nav aria-label="Pagination">
+          <a aria-current="page" href="/jobs/search?page=1">1</a>
+          <a rel="next" href="/jobs/search?page=2">Next</a>
+        </nav></body></html>`;
+
+      (service as any).fetchHtml = jest.fn(async () => html);
+      const result = await service.scrape(new ScraperInputDto({}));
+      expect(result.jobs).toEqual([]);
+      expect(result.diagnostics?.reason).toBe('fetch_error');
+      expect(result.diagnostics?.detail).toContain('search page 1 returned 0 cards');
+    });
+
+    it('preserves repeated query parameters from companyUrl when following next-page links', async () => {
+      const page1 = `<!doctype html><html><body>
+        <div class="table-counts">Displaying <b>1 - 1</b> of <b>2</b> in total</div>
+        <div aria-label="Jobs search results">${card('/jobs/first-1', 'First Role', '1')}</div>
+        <nav aria-label="Pagination">
+          <a aria-current="page" href="/jobs/search?page=1">1</a>
+          <a rel="next" href="/jobs/search?page=2">Next</a>
+        </nav></body></html>`;
+      const page2 = `<!doctype html><html><body>
+        <div class="table-counts">Displaying <b>2 - 2</b> of <b>2</b> in total</div>
+        <div aria-label="Jobs search results">${card('/jobs/second-2', 'Second Role', '2')}</div>
+        <nav aria-label="Pagination">
+          <a aria-current="page" href="/jobs/search?page=2">2</a>
+        </nav></body></html>`;
+
+      const fetchedPages: string[] = [];
+      (service as any).fetchHtml = jest.fn(async (url: string) => {
+        if (url.includes('/jobs/search')) {
+          fetchedPages.push(url);
+          return url.includes('page=2') ? page2 : page1;
+        }
+        return DETAIL;
+      });
+
+      const result = await service.scrape(
+        new ScraperInputDto({
+          companyUrl: 'https://careers.rdw.com/jobs/search?dept=avionics&dept=propulsion',
+          resultsWanted: 50,
+        }),
+      );
+      expect(result.jobs).toHaveLength(2);
+      expect(fetchedPages).toEqual([
+        'https://careers.rdw.com/jobs/search?dept=avionics&dept=propulsion',
+        'https://careers.rdw.com/jobs/search?page=2&dept=avionics&dept=propulsion',
+      ]);
+    });
   });
 });

@@ -8,3 +8,17 @@ export interface RdwJobCard {
   department: string | null;
   summary: string | null;
 }
+
+export interface RdwSearchPageInfo {
+  cards: RdwJobCard[];
+  hasNext: boolean;
+  nextPageUrl: string | null;
+  nextPageNum: number | null;
+  currentPage: number;
+  rangeStart: number | null;
+  rangeEnd: number | null;
+  total: number | null;
+  hasListingStructure: boolean;
+  hasPaginationControls: boolean;
+  missingNextLink: boolean;
+}

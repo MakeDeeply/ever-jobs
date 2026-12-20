@@ -4,7 +4,7 @@
 | ------------ | ------------ |
 | Spec         | spec.md      |
 | Created      | 2026-08-30   |
-| Last updated | 2026-08-30   |
+| Last updated | 2026-12-20   |
 
 ## Packages touched
 
@@ -59,5 +59,12 @@
 - Conventional commits: `feat(plugin/source-company-rdw): ...` and `docs: ...`.
 - Push `devin/5091-source-company-rdw`.
 - Create PR into `develop`.
+
+### 7. Phase 2 — WAF challenge detection, completeness diagnostics, and retry resume
+- Inspect `BrowserPool.navigate()` response status/headers and page HTML in `fetchHtml()` to detect AWS WAF and generic access challenges on both search and detail pages.
+- Parse `.table-counts` alongside `nav[aria-label="Pagination"]`, track next-page links preserving query params, and distinguish empty/repeated/missing-next/shortfall conditions from valid last pages and true empty boards.
+- Reject challenged detail pages before `toJobPost()` while keeping legitimate non-JSON-LD detail pages working.
+- Add bounded in-memory retry progress with TTL expiry, forced-refresh reset (`getRawCapture()`), and board/query/range conflict invalidation.
+- Extend `rdw.service.spec.ts` and `rdw.hardening.spec.ts` with offline acceptance tests covering all pagination, challenge, completeness, and resume scenarios.
 
 ## Risk: low
