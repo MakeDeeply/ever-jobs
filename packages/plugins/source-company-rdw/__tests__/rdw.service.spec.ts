@@ -315,6 +315,14 @@ describe('RdwService', () => {
       expect(first.diagnostics?.detail).toContain('received 10 of 96 expected');
       expect(run1.counts.get('https://careers.rdw.com/jobs/search')).toBe(1);
 
+      // Mutate a job returned by the partial run (e.g. downstream salary post-processing)
+      // and verify retry progress stays isolated.
+      first.jobs[0].compensation = {
+        minAmount: 100000,
+        maxAmount: 120000,
+        currency: 'USD',
+      } as any;
+
       // Run 2: challenge clears; pages 2..10 succeed and return all 96 unique jobs.
       const run2 = installBoardMock();
       const second = await service.scrape(
@@ -323,6 +331,7 @@ describe('RdwService', () => {
 
       expect(second.diagnostics).toBeUndefined();
       expect(second.jobs).toHaveLength(96);
+      expect(second.jobs[0].compensation).toBeUndefined();
       expect(new Set(second.jobs.map((j) => j.id)).size).toBe(96);
       // Page 1 and its 10 details were NOT re-fetched on resume.
       expect(run2.counts.get('https://careers.rdw.com/jobs/search')).toBeUndefined();

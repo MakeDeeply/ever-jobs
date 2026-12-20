@@ -421,7 +421,7 @@ export class RdwService implements IScraper, OnModuleDestroy {
 
         const cachedDetail = resuming ? progress.details.get(card.detailUrl) : undefined;
         if (cachedDetail) {
-          jobsByUrl.set(card.detailUrl, cachedDetail.job);
+          jobsByUrl.set(card.detailUrl, this.cloneJobPost(cachedDetail.job));
           continue;
         }
 
@@ -438,7 +438,10 @@ export class RdwService implements IScraper, OnModuleDestroy {
           }
           const job = this.toJobPost(card, detailHtml);
           jobsByUrl.set(card.detailUrl, job);
-          progress.details.set(card.detailUrl, { job, fetchedAt: Date.now() });
+          progress.details.set(card.detailUrl, {
+            job: this.cloneJobPost(job),
+            fetchedAt: Date.now(),
+          });
         } catch (error: unknown) {
           failed += 1;
           lastDetailError = error;
@@ -609,6 +612,19 @@ export class RdwService implements IScraper, OnModuleDestroy {
     }
 
     return null;
+  }
+
+  private cloneJobPost(job: JobPostDto): JobPostDto {
+    return new JobPostDto({
+      ...job,
+      location: job.location ? new LocationDto({ ...job.location }) : null,
+      ...(job.locations
+        ? { locations: job.locations.map((loc) => new LocationDto({ ...loc })) }
+        : {}),
+      ...(job.compensation ? { compensation: { ...job.compensation } } : {}),
+      ...(job.jobType ? { jobType: [...job.jobType] } : {}),
+      ...(job.emails ? { emails: [...job.emails] } : {}),
+    });
   }
 
   private progressKey(startUrl: string, input: ScraperInputDto): string {
