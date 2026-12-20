@@ -8,3 +8,7 @@
 - [x] Run `npx tsc --noEmit` and `npx jest --testPathPatterns source-company-rdw`
 - [x] Update `docs/index.md` and `docs/log.md`
 - [x] Commit, push, and open ever-jobs PR
+- [x] Phase 2: inspect navigation response + HTML for WAF/access challenges on search and detail pages
+- [x] Phase 2: parse `.table-counts` and pagination links, track listings vs details, and report shortfall/repeated/missing-next diagnostics
+- [x] Phase 2: add bounded in-memory retry progress with TTL, forced-refresh reset, and conflict invalidation
+- [x] Phase 2: extend `rdw.service.spec.ts` and `rdw.hardening.spec.ts` with offline acceptance tests
