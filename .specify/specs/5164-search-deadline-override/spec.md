@@ -56,6 +56,15 @@ env `EVER_JOBS_SEARCH_DEADLINE_MS`). Two gaps:
   single-source only: on multi-source searches at least one failure is normal
   (e.g. every browser plugin reports `browser_unavailable` on browser-less
   deployments), so a fan-out-wide rule would disable caching entirely.
+  *Amended 2026-12-01 (T-2982):* "exactly one source" means every
+  `per_source` row names the same site, so one source searched in several
+  `locations` (one row per location, Spec 1700) is covered, and any row
+  with a reason other than `ok`/`empty` skips the write. Request rows
+  (`companyDomain:…`, `location:…` over the cap) name no source and are
+  ignored: a location over the cap is not in the cache key. The check is
+  `failedSingleSourceReason` / `isFailedSingleSourceResult` in
+  `apps/api/src/jobs/search-completeness.ts`, and GraphQL `searchJobs`
+  applies it too.
 - **Plumbing** — `deadline_ms` is passed as
   `searchJobsWithDiagnostics(input, { captureRaw, deadlineMs })`, never as a
   `ScraperInputDto` field. A DTO field would leak into `cacheParams` (two
@@ -115,3 +124,7 @@ Behaviour matrix (`deadline_ms` value × ceiling):
 - Single-source `ok`/`empty` results are still cached as before.
 - Multi-source search with a failing source → cache write still happens
   (guard is single-source only).
+
+## Hardening note (2026-11-18, Spec 1761)
+
+With `EVER_JOBS_SEARCH_DEADLINE_MAX_MS` unset there was no ceiling, so `deadline_ms=0` or `deadline_ms=` let any caller switch the fan-out deadline off. Since Spec 1761 the ceiling defaults to the fan-out deadline (callers can only shorten it); `0` or exceeding it needs `EVER_JOBS_SEARCH_DEADLINE_ALLOW_UNBOUNDED=true`; blank and malformed values get 400. See [Spec 1761](../1761-fork-sync-2026-11-17-hardening/spec.md) FR-7.

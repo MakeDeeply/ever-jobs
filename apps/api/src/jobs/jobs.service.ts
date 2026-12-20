@@ -1,4 +1,6 @@
-import { OnModuleInit, Injectable, Logger, Optional, BadRequestException } from '@nestjs/common';
+import {
+  OnModuleInit, Injectable, Logger, Optional, BadRequestException, ForbiddenException,
+} from '@nestjs/common';
 import {
   Site, ScraperInputDto, JobPostDto, JobResponseDto, IScraper,
   Country,
@@ -7,11 +9,12 @@ import {
 } from '@ever-jobs/models';
 import {
   postProcessCompensation, postedSortKey, siteFromDomain, deriveSiteToken, resolveCompanyUrl,
+  normalizeCompanyHost, type CompanyUrlResolution,
   createRawCaptureSink, drainRawCapture, runWithRawCapture, normalizeJobPost,
   resolveSearchLocations, clampMaxLocations, runWithHttpMemo, httpMemoMethodsFromEnv,
   runWithScrapeContext, readCrawlPolicyEnv, getEffectiveCrawlPolicy, crawlCallerProxiesAllowed,
-  crawlCallerProxiesAllowedFor, resolveCallerOverrides,
-  type CallerOverridesResolution, type CrawlPolicyEnvConfig,
+  crawlCallerProxiesAllowedFor, resolveCallerOverrides, scrubRawErrorText, scrubRawUrl,
+  type CallerOverridesResolution, type RawCaptureScrubber, type CrawlPolicyEnvConfig,
   type CrawlPolicyOverride, type PluginCrawlPolicy, type ScrapeContext,
 } from '@ever-jobs/common';
 import type { RawCaptureSink, RawHttpEntry } from '@ever-jobs/models';
@@ -21,6 +24,7 @@ import { MetricsService } from '../metrics/metrics.service';
 import { buildCallerCrawlOverride, callerRequestTimeout, searchStopOn503 } from './crawl-policy.mapping';
 import {
   SearchRunOptions,
+  callerSuppliesFetchTarget,
   clampResultsWanted,
   describeTerm,
   isListMode,
@@ -28,6 +32,8 @@ import {
   parseSiteCategories,
 } from './search-input';
 import { DEFAULT_MAX_JOBS_PER_SEARCH, DEFAULT_MAX_RESULTS_WANTED } from '../config/search-config';
+import { INCLUDE_RAW_ENABLED_ENV_VAR } from '../config/include-raw-config';
+import { collectRawCaptureSecrets, redactRawEntry } from './raw-entry-redaction';
 import {
   COMPLETE_SEARCH,
   ProblemSource,
@@ -62,6 +68,80 @@ function unresolvedDomainsMessage(domains: ReadonlyArray<string>): string {
   return domains
     .map((domain) => `domain \`${domain}\` → token \`${deriveSiteToken(domain)}\` is not a registered plugin`)
     .join('; ');
+}
+
+/**
+ * T-3007 — the 400 message for a `companyUrl` on a known ATS board host that
+ * names no board. One builder for the search and for
+ * {@link JobsService.assertSearchable}. It names the host only, never the URL:
+ * a Greenhouse embed link carries a `token`.
+ */
+function companyUrlNamesNoBoardMessage(companyUrl: string, site: Site): string {
+  const host = normalizeCompanyHost(companyUrl);
+  const embedHint = site === Site.GREENHOUSE ? ', add `?for=<board>` to a Greenhouse embed URL' : '';
+  return (
+    `companyUrl host \`${host}\` names no board: use \`https://${host}/<board>\`${embedHint}, ` +
+    'or pass `companySlug`'
+  );
+}
+
+/**
+ * Why a raw entry carries no body (Spec 5161 hardening, fork sync): the
+ * caller chose the URL the source fetched (see `callerSuppliesFetchTarget`).
+ */
+export const RAW_BODY_WITHHELD_CALLER_URL = 'caller_supplied_url';
+
+/** A metadata-only raw entry, flagged with why its bodies are missing. */
+export type WithheldRawHttpEntry = RawHttpEntry & {
+  body_withheld: typeof RAW_BODY_WITHHELD_CALLER_URL;
+};
+
+/**
+ * Longest `error` text kept on a metadata-only entry. Transport errors
+ * ("timeout of 12000ms exceeded", "net::ERR_ABORTED") fit easily; the cap
+ * only makes sure no free text grows into a body substitute.
+ */
+const WITHHELD_ERROR_MAX_CHARS = 300;
+
+/**
+ * Reduce a raw entry to request metadata: status, URLs, content type, sizes,
+ * timing and the capture layer's `bodies_withheld` reason (`opt_out` /
+ * `auth_endpoint`, so a withheld token call stays recognisable). `body` and
+ * `request_body` are dropped. An allow-list, so a field added to
+ * `RawHttpEntry` later stays out until it is listed here.
+ *
+ * Two flags can appear together and are kept apart on purpose:
+ * `bodies_withheld` comes from the capture layer, `body_withheld` from this
+ * API (the caller chose the fetch target).
+ *
+ * The URLs and the error text that remain are credential-scrubbed
+ * (`scrubRawUrl` / `scrubRawErrorText` under `scrubber`, from
+ * `collectRawCaptureSecrets`): a keyed source puts its key in exactly these
+ * fields. The error is scrubbed BEFORE it is capped, so the cap can never
+ * cut a secret into a prefix the scrub no longer recognises.
+ */
+export function toMetadataOnlyRawEntry(
+  entry: RawHttpEntry,
+  scrubber?: RawCaptureScrubber,
+): WithheldRawHttpEntry {
+  const meta: WithheldRawHttpEntry = {
+    seq: entry.seq,
+    attempt: entry.attempt,
+    method: entry.method,
+    url: scrubRawUrl(entry.url, scrubber),
+    status: entry.status,
+    elapsed_ms: entry.elapsed_ms,
+    body_bytes: entry.body_bytes,
+    truncated: entry.truncated,
+    body_withheld: RAW_BODY_WITHHELD_CALLER_URL,
+  };
+  if (entry.final_url !== undefined) meta.final_url = scrubRawUrl(entry.final_url, scrubber);
+  if (entry.content_type !== undefined) meta.content_type = entry.content_type;
+  if (entry.bodies_withheld !== undefined) meta.bodies_withheld = entry.bodies_withheld;
+  if (typeof entry.error === 'string') {
+    meta.error = scrubRawErrorText(entry.error, scrubber).slice(0, WITHHELD_ERROR_MAX_CHARS);
+  }
+  return meta;
 }
 
 
@@ -475,8 +555,10 @@ export class JobsService implements OnModuleInit {
   /**
    * Spec 1721 / FR-13 — reject, before anything is streamed, the input that
    * {@link searchJobsWithDiagnostics} would reject before scraping: an unknown
-   * `siteCategories` value, or `companyDomain` values that resolve to no
-   * plugin while nothing else selects a source. Throws the same
+   * `siteCategories` value, `companyDomain` values that resolve to no
+   * plugin while nothing else selects a source, or (T-3007) a `companyUrl`
+   * on an ATS board host that names no board (see
+   * {@link assertCompanyUrlNamesBoard}). Throws the same
    * `BadRequestException` (same message) the search itself would, so the
    * NDJSON path can answer 400 instead of `201` + an `error` line.
    *
@@ -486,10 +568,45 @@ export class JobsService implements OnModuleInit {
   assertSearchable(input: ScraperInputDto): void {
     parseSiteCategories(input.siteCategories);
     const { resolved, unresolved } = this.resolveCompanyDomains(input.companyDomain);
-    if (unresolved.length === 0) return;
-    const selected = this.buildEffectiveSites(input.siteType, resolved);
-    if (selected.length > 0 || resolveCompanyUrl(input.companyUrl).site) return;
-    throw new BadRequestException(unresolvedDomainsMessage(unresolved));
+    const companyUrlFallback = resolveCompanyUrl(input.companyUrl);
+    let selected = this.buildEffectiveSites(input.siteType, resolved);
+    if (selected.length === 0 && companyUrlFallback.site) {
+      selected = [companyUrlFallback.site];
+    }
+    if (selected.length === 0 && unresolved.length > 0) {
+      throw new BadRequestException(unresolvedDomainsMessage(unresolved));
+    }
+    this.assertCompanyUrlNamesBoard(input, companyUrlFallback, selected);
+  }
+
+  /**
+   * T-3007 — a `companyUrl` on a known ATS board host that names no board (a
+   * Greenhouse `/embed/` URL without a non-empty `?for=`, or a bare host such
+   * as `https://jobs.lever.co/`) selects that ATS but gives no `companySlug`.
+   * When that ATS is the only selected site and the caller sent no
+   * `companySlug`, no board is ever requested: the plugin returns nothing and
+   * the search would succeed with 0 jobs (reason `empty`), which the caller
+   * cannot tell from an empty board. Throws `BadRequestException` naming the host instead.
+   * An explicit `companySlug`, or two or more selected sites, is left alone.
+   * Shared by the search and {@link assertSearchable}.
+   */
+  private assertCompanyUrlNamesBoard(
+    input: ScraperInputDto,
+    companyUrlFallback: CompanyUrlResolution,
+    selected: ReadonlyArray<Site>,
+  ): void {
+    if (
+      !companyUrlFallback.site ||
+      companyUrlFallback.slug ||
+      input.companySlug ||
+      selected.length !== 1 ||
+      selected[0] !== companyUrlFallback.site
+    ) {
+      return;
+    }
+    throw new BadRequestException(
+      companyUrlNamesNoBoardMessage(input.companyUrl as string, companyUrlFallback.site),
+    );
   }
 
   /**
@@ -527,6 +644,18 @@ export class JobsService implements OnModuleInit {
     // `cacheParams` and into every plugin's `scraperInput`, so a field would
     // leak into the cache key and reach plugins.
     const captureRaw = options.captureRaw === true;
+    // Fork-sync hardening — the operator switch is checked here as well as in
+    // the controller (which also requires an admin key), so no other entry
+    // point can turn capture on while the operator has it off.
+    if (captureRaw && this.configService.get<boolean>('rawCapture.enabled', false) !== true) {
+      throw new ForbiddenException(
+        `include_raw is disabled on this server (${INCLUDE_RAW_ENABLED_ENV_VAR})`,
+      );
+    }
+    // Decided on the caller's own input, before the companyUrl fallback below
+    // fills in `companySlug`: when the caller chose the URL, raw entries keep
+    // only metadata (see `toMetadataOnlyRawEntry`).
+    const withholdRawBodies = captureRaw && callerSuppliesFetchTarget(input);
     // Spec 5164 — a per-request deadline override arrives the same way
     // (options, never a DTO field) so it stays out of `cacheParams` and out
     // of every plugin's input.
@@ -567,8 +696,9 @@ export class JobsService implements OnModuleInit {
     let effectiveSites = this.buildEffectiveSites(input.siteType, resolvedSites);
 
     // If no explicit site is selected, fall back to an unambiguous canonical
-    // ATS board URL in `companyUrl`. The host selects the plugin and the first
-    // path segment provides `companySlug` when it is not already set.
+    // ATS board URL in `companyUrl`. The host selects the plugin and the board
+    // slug (the first path segment, or `?for=` on a Greenhouse `/embed/` URL)
+    // provides `companySlug` when it is not already set.
     const companyUrlFallback = resolveCompanyUrl(input.companyUrl);
     if (effectiveSites.length === 0 && companyUrlFallback.site) {
       effectiveSites = [companyUrlFallback.site];
@@ -586,6 +716,9 @@ export class JobsService implements OnModuleInit {
     ) {
       input.companySlug = companyUrlFallback.slug;
     }
+    // T-3007 — a board host with no board, as the only selection and with no
+    // `companySlug`, would request nothing and succeed with 0 jobs: a 400.
+    this.assertCompanyUrlNamesBoard(input, companyUrlFallback, effectiveSites);
 
     if (effectiveSites.length === 0 && unresolvedDomains.length > 0) {
       throw new BadRequestException(unresolvedDomainsMessage(unresolvedDomains));
@@ -1080,13 +1213,33 @@ export class JobsService implements OnModuleInit {
     // scrape keeps writing to its sink after `withDeadline` rejects, and
     // browser plugins often leave the final response's body read pending when
     // they return — the bounded drain is what keeps that body.
+    //
+    // Fork-sync hardening — a request whose fetch target came from the caller
+    // (`companyUrl`, or a host-shaped `companySlug`) gets metadata only:
+    // returning bodies would make the server a read proxy for any URL the
+    // egress guard allows, fetched from the server's own address.
+    //
+    // Every entry, full or metadata-only, is also scrubbed once more by the
+    // capture layer's rules, now with the request's own `auth` values too
+    // (env credentials first, `auth` values second): see `raw-entry-redaction.ts`.
     const rawBySource: Record<string, RawHttpEntry[]> = {};
     if (captureRaw) {
+      if (withholdRawBodies) {
+        this.logger.warn(
+          'include_raw: the caller chose the fetch target (companyUrl / companySlug); ' +
+            'returning request metadata only, no bodies',
+        );
+      }
+      const scrubber = collectRawCaptureSecrets(process.env, input.auth);
       for (let index = 0; index < sinks.length; index++) {
         const sink = sinks[index];
         if (!sink) continue;
         await drainRawCapture(sink);
-        rawBySource[selectedScrapers[index].site] = sink.entries.slice();
+        rawBySource[selectedScrapers[index].site] = sink.entries.map((entry) =>
+          withholdRawBodies
+            ? toMetadataOnlyRawEntry(entry, scrubber)
+            : redactRawEntry(entry, scrubber),
+        );
       }
     }
 

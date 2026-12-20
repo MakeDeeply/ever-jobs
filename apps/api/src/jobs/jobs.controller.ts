@@ -9,6 +9,9 @@ import {
   Optional,
   Inject,
   BadRequestException,
+  HttpException,
+  HttpStatus,
+  Req,
 } from '@nestjs/common';
 import {
   ApiOperation,
@@ -16,7 +19,7 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import {
   ScraperInputDto,
   JobPostDto,
@@ -40,6 +43,7 @@ import {
   exclusionSpecFromInput,
   hasExclusionInput,
   runWithScrapeContext,
+  toCsvCell,
 } from '@ever-jobs/common';
 import {
   LIVENESS_CRAWL_SITE,
@@ -59,16 +63,31 @@ import {
   SearchRunOptions,
   clampResultsWanted,
   describeTerm,
+  dropCallerCaCert,
   normalizeSearchInput,
 } from './search-input';
-import { SearchCompleteness, isSearchCompleteness } from './search-completeness';
+import { SearchCompleteness, failedSingleSourceReason, isSearchCompleteness } from './search-completeness';
 import { SEARCH_CACHE_ENDPOINT, readCachedSearch, toCachedSearch } from './search-cache';
 import {
   DEFAULT_CACHE_MAX_JOBS,
+  DEFAULT_FANOUT_DEADLINE_MS,
   DEFAULT_LIVENESS_MAX_URLS,
   DEFAULT_MAX_RESULTS_WANTED,
   isCacheableJobCount,
 } from '../config/search-config';
+import {
+  SEARCH_DEADLINE_ALLOW_UNBOUNDED_ENV_VAR,
+  SEARCH_DEADLINE_MAX_ENV_VAR,
+  clampRequestedDeadline,
+  sanitizeDeadlineCap,
+} from '../config/search-deadline-config';
+import {
+  INCLUDE_RAW_API_KEYS_ENV_VAR,
+  INCLUDE_RAW_ENABLED_ENV_VAR,
+  INCLUDE_RAW_MAX_CONCURRENT_ENV_VAR,
+  includeRawMaxConcurrent,
+} from '../config/include-raw-config';
+import { assertIncludeRawAllowed } from '../auth/include-raw-access';
 import { AnalyticsService } from '@ever-jobs/analytics';
 import { CacheService } from '../cache/cache.service';
 import { searchCacheParams } from './search-cache-params';
@@ -112,6 +131,13 @@ export const NDJSON_CAREER_LEVEL_CHUNK = 256;
 @Controller('api/jobs')
 export class JobsController {
   private readonly logger = new Logger(JobsController.name);
+
+  /**
+   * `include_raw` searches scraping right now (fork-sync hardening). Each can
+   * retain up to 20 MiB of upstream bodies and always runs a fresh scrape, so
+   * they are bounded by `rawCapture.maxConcurrent` per process.
+   */
+  private rawCaptureInFlight = 0;
 
   constructor(
     private readonly jobsService: JobsService,
@@ -222,14 +248,35 @@ export class JobsController {
     required: false,
     type: Boolean,
     description:
-      'Raw HTTP capture for a single source (Spec 5161). Valid only when the request resolves to exactly one source; otherwise 400. Skips the cache read and adds `raw_by_source` to the response.',
+      'Raw HTTP capture for a single source (Spec 5161), an operator debugging aid. Off unless the server sets ' +
+      `${INCLUDE_RAW_ENABLED_ENV_VAR}=true (403 otherwise). It needs API key auth on (ENABLE_API_KEY_AUTH=true; ` +
+      '503 otherwise) and a valid key in the API key header: a missing or unknown key gets 403 from the global API ' +
+      'key guard before the search runs, and no configured API_KEYS gets 503. The key must also be listed in ' +
+      `${INCLUDE_RAW_API_KEYS_ENV_VAR} (503 while that list is empty, 403 for a key not in it). Credentials are ` +
+      'scrubbed from every entry (the server\'s API keys and secrets, the request\'s own auth values, ' +
+      'credential-named query params and JSON fields such as tokens, keyed URL paths), shown as "REDACTED". ' +
+      'Valid only when the request resolves to exactly one source; otherwise 400. At most ' +
+      `${INCLUDE_RAW_MAX_CONCURRENT_ENV_VAR} (default 2) capture searches run at once; more get 429. Skips the cache ` +
+      'read and adds `raw_by_source` to the JSON response (not to ndjson). Two flags say why bodies are missing: ' +
+      '`bodies_withheld: "opt_out" | "auth_endpoint"`, set by the capture layer when the plugin opted the request ' +
+      'out or the URL is a token / auth endpoint (that entry has no `body` / `request_body`); and ' +
+      '`body_withheld: "caller_supplied_url"`, set by the API when the request names its own target ' +
+      '(`companyUrl`, or a `companySlug` that can name a host): then every entry keeps only metadata (status, url, ' +
+      'final_url, content_type, body_bytes, elapsed_ms, and `bodies_withheld` when set) instead of `body` / ' +
+      '`request_body`.',
   })
   @ApiQuery({
     name: 'deadline_ms',
     required: false,
     type: Number,
     description:
-      'Per-request fan-out wall-clock budget in ms (Spec 5164). Valid only when the request resolves to exactly one source; otherwise 400. `0` disables the deadline for this call. Replaces EVER_JOBS_SEARCH_DEADLINE_MS for this request only; capped by EVER_JOBS_SEARCH_DEADLINE_MAX_MS when the operator sets it (`0` or a value above the cap returns 400).',
+      'Per-request fan-out wall-clock budget in ms, a non-negative integer (Spec 5164). Valid only when the request ' +
+      'resolves to exactly one source; otherwise 400. A blank, non-numeric, negative or fractional value is a 400. ' +
+      'Replaces the server deadline (EVER_JOBS_FANOUT_DEADLINE_MS) for this request only, but by default can only ' +
+      `SHORTEN it: a larger value is capped to ${SEARCH_DEADLINE_MAX_ENV_VAR} (default: the server deadline). ` +
+      '`0` asks for no deadline and is capped the same way unless the server sets ' +
+      `${SEARCH_DEADLINE_ALLOW_UNBOUNDED_ENV_VAR}=true. The deadline actually used is returned in the ` +
+      '`X-Search-Deadline-Ms` response header (`0` = none). Ignored by format=ndjson.',
   })
   @ApiQuery({
     name: 'liveness',
@@ -255,7 +302,17 @@ export class JobsController {
     description:
       'Invalid input, e.g. an unknown siteCategories value or a companyDomain that maps to no plugin (also for ndjson — checked before the stream starts)',
   })
-  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
+  @ApiResponse({
+    status: 403,
+    description:
+      'With API key auth on, a missing or unknown API key (the global API key guard, before the search runs); ' +
+      `include_raw while the server has it disabled, or with a key not in ${INCLUDE_RAW_API_KEYS_ENV_VAR}`,
+  })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded, or too many include_raw searches at once' })
+  @ApiResponse({
+    status: 503,
+    description: `include_raw while API key auth is off, or no API_KEYS or ${INCLUDE_RAW_API_KEYS_ENV_VAR} are configured`,
+  })
   async searchJobs(
     @Body() input: ScraperInputDto,
     @Query('format') format?: string,
@@ -274,11 +331,15 @@ export class JobsController {
     @Query('diagnostics_limit') diagnosticsLimitRaw?: string,
     @Query('include_raw') includeRawRaw?: string,
     @Query('deadline_ms') deadlineMsRaw?: string,
+    // Fork-sync hardening — `include_raw` checks the API key on this request.
+    @Req() req?: Request,
   ) {
     // Spec 1720 — normalise the keyword BEFORE logging and the cache lookup,
     // so "", "   ", null and an omitted term are one request and one cache
     // entry, and the log never prints term="undefined".
     normalizeSearchInput(input);
+    // T-2880 — before the cache key and every path below (JSON, CSV, NDJSON).
+    this.stripCallerCaCert(input);
     // Spec 1720 / FR-12 — clamp before the cache key, so an over-cap request
     // shares the entry of the request the server will actually run.
     const maxResultsWanted = this.configService.get<number>(
@@ -340,34 +401,22 @@ export class JobsController {
 
     // Spec 5161 — raw HTTP capture is a debugging aid for one source at a
     // time; the service 400s when the selection resolves to anything else.
+    // Fork-sync hardening: it returns data fetched with the server's identity
+    // and credentials, so it needs the operator opt-in AND an admin key that
+    // is also in EVER_JOBS_INCLUDE_RAW_API_KEYS (403 / 503; see
+    // `assertIncludeRawAllowed`). Checked before any cache or scrape work, and for
+    // format=ndjson too: NDJSON ignores the flag, but the answer to an
+    // unauthorised include_raw request should not depend on the format.
     const includeRaw = parseBool(includeRawRaw);
+    if (includeRaw) assertIncludeRawAllowed(this.configService, req, this.logger);
 
     // Spec 5164 — per-request deadline override. Deliberately not `parseNum`
-    // (which folds `0` into the default): `0` is meaningful here — it
-    // disables the deadline for this call, mirroring the config semantics.
-    // Non-numeric and negative input are rejected outright rather than
-    // silently rewritten.
-    let deadlineMs: number | undefined;
-    if (deadlineMsRaw !== undefined) {
-      const n = Number(deadlineMsRaw);
-      if (!Number.isFinite(n) || n < 0) {
-        throw new BadRequestException(
-          `deadline_ms must be a non-negative number of milliseconds; got "${deadlineMsRaw}"`,
-        );
-      }
-      deadlineMs = n;
-      // Operator ceiling: `0` means "infinite deadline", i.e. above any max,
-      // so it rejects alongside over-max values when a cap is configured.
-      const deadlineMax = this.configService.get<number>(
-        'search.deadlineMaxMs',
-        0,
-      );
-      if (deadlineMax > 0 && (deadlineMs === 0 || deadlineMs > deadlineMax)) {
-        throw new BadRequestException(
-          `deadline_ms exceeds the server maximum of ${deadlineMax}ms`,
-        );
-      }
-    }
+    // (which folds `0` into the default): `0` is meaningful here — it asks
+    // for no deadline. Fork-sync hardening: bad input is a 400, and the value
+    // is capped so a caller can only shorten the operator's deadline unless
+    // the operator allows more (see `resolveDeadlineOverride`).
+    const deadlineMs =
+      deadlineMsRaw === undefined ? undefined : this.resolveDeadlineOverride(deadlineMsRaw);
 
     const dedup = parseBoolWithDefault(dedupRaw, true);
 
@@ -392,11 +441,18 @@ export class JobsController {
       );
     }
 
+    // The deadline this request actually runs with, so a capped caller can
+    // see it (NDJSON above does not take the override).
+    if (deadlineMs !== undefined) res?.setHeader?.('X-Search-Deadline-Ms', String(deadlineMs));
+
     // ── Cache → fan-out → dedup (shared with NDJSON) ──
+    // Fork-sync hardening — an include_raw search holds a capture slot while
+    // it scrapes (429 when all are taken).
+    const releaseCaptureSlot = includeRaw ? this.acquireRawCaptureSlot() : undefined;
     const { aggregated, perSource, fromCache, rawBySource } = await this.runSearch(input, dedup, {
       captureRaw: includeRaw,
       deadlineMs,
-    });
+    }).finally(() => releaseCaptureSlot?.());
     const jobs = aggregated.jobs;
 
     // ── Output window (Spec 5025) ─────────
@@ -497,6 +553,81 @@ export class JobsController {
   }
 
   /**
+   * Validate and cap `?deadline_ms` (Spec 5164; fork-sync hardening).
+   *
+   * - Not a single non-blank string, not an integer, or negative → 400.
+   *   (`Number('')` is `0`, so a bare `?deadline_ms=` used to switch the
+   *   deadline off.)
+   * - Capped at `search.deadlineMaxMs`, which defaults to the operator's own
+   *   fan-out deadline: callers can only shorten it. `0` ("none") is capped
+   *   the same way. Only `search.deadlineAllowUnbounded` lifts the cap.
+   * - The ceiling is re-validated here: a missing or invalid value falls back
+   *   to the fan-out deadline (fail closed).
+   */
+  private resolveDeadlineOverride(raw: unknown): number {
+    const text = typeof raw === 'string' ? raw.trim() : '';
+    const requested = text === '' ? Number.NaN : Number(text);
+    if (!Number.isInteger(requested) || requested < 0) {
+      throw new BadRequestException(
+        `deadline_ms must be a non-negative integer number of milliseconds; got ${JSON.stringify(raw)}`,
+      );
+    }
+    const fanoutDeadlineMs = this.configService.get<number>(
+      'search.deadlineMs',
+      DEFAULT_FANOUT_DEADLINE_MS,
+    );
+    const maxMs = sanitizeDeadlineCap(
+      this.configService.get<unknown>('search.deadlineMaxMs'),
+      fanoutDeadlineMs,
+    );
+    const allowUnbounded =
+      this.configService.get<boolean>('search.deadlineAllowUnbounded', false) === true;
+    const effective = clampRequestedDeadline(requested, { maxMs, allowUnbounded });
+    if (effective !== requested) {
+      this.logger.log(
+        `deadline_ms=${requested} capped to ${effective}ms ` +
+          `(${SEARCH_DEADLINE_MAX_ENV_VAR}; ${SEARCH_DEADLINE_ALLOW_UNBOUNDED_ENV_VAR}=${allowUnbounded})`,
+      );
+    }
+    return effective;
+  }
+
+  /**
+   * T-2880 — a caller's `caCert` turns off upstream TLS certificate checks for
+   * its whole search, so it is dropped unless the operator set
+   * EVER_JOBS_ALLOW_CALLER_INSECURE_TLS=true (`proxy.allowCallerInsecureTls`).
+   */
+  private stripCallerCaCert(input: ScraperInputDto): void {
+    dropCallerCaCert(
+      input,
+      this.configService.get<boolean>('proxy.allowCallerInsecureTls', false) === true,
+      this.logger,
+    );
+  }
+
+  /**
+   * Take one of the `rawCapture.maxConcurrent` capture slots, or throw 429.
+   * Returns the release function (idempotent).
+   */
+  private acquireRawCaptureSlot(): () => void {
+    const max = includeRawMaxConcurrent(this.configService.get<unknown>('rawCapture.maxConcurrent'));
+    if (this.rawCaptureInFlight >= max) {
+      this.logger.warn(`include_raw refused: ${this.rawCaptureInFlight} capture search(es) already running`);
+      throw new HttpException(
+        `include_raw: ${max} capture search(es) already running (${INCLUDE_RAW_MAX_CONCURRENT_ENV_VAR}); retry later`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    this.rawCaptureInFlight++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.rawCaptureInFlight--;
+    };
+  }
+
+  /**
    * Snake-cased exclusion keys for the JSON response (Spec 1700). Empty when
    * no exclusion field was supplied, so an unfiltered response is unchanged.
    * `samples` (at most 20) only with `?diagnostics=true|all`.
@@ -538,27 +669,51 @@ export class JobsController {
    *
    * Searches jobs then returns summary statistics, company intelligence,
    * and per-site comparison — a different response shape from /search.
+   * The exclusion filters (Spec 1700) and the `careerLevels` filter
+   * (Spec 1730) narrow the analysed set exactly as they narrow /search.
    */
   @Post('analyze')
   @ApiOperation({
     summary: 'Search and analyze jobs',
     description:
-      'Searches jobs from selected sites, then returns summary statistics, company intelligence, and per-site comparison.',
+      'Searches jobs from selected sites, then returns summary statistics, company intelligence, and per-site comparison. ' +
+      'The exclusion filters (excludeTitleTerms, excludeKeywords, excludePresets) and careerLevels remove the same jobs ' +
+      'from the analysis as they remove from a /search result. A careerLevels filter that cannot be applied (no ' +
+      'career-level classifier available) is a 503, as on /search.',
   })
   @ApiResponse({
     status: 200,
     description: 'Full analysis including summary, company insights, and site comparison.',
   })
   async analyzeJobs(@Body() input: ScraperInputDto): Promise<JobAnalysisDto> {
+    this.stripCallerCaCert(input);
     this.logger.log(
       `Analyze request: sites=${input.siteType?.join(',') ?? 'all'}, term=${describeTerm(input)}, location=${input.location ? JSON.stringify(input.location) : '<none>'}`,
     );
     const found = await this.jobsService.searchJobs(input);
     // Spec 1700 — analyse the same set a search with these exclusions returns.
-    const jobs = hasExclusionInput(input)
-      ? applyJobExclusions(found, exclusionSpecFromInput(input)).kept
-      : found;
-    const analysis = this.analyticsService.analyze(jobs);
+    // T-2883 — and the same `careerLevels` filter (Spec 1730). That filter
+    // lives in the aggregator, so a request with one goes through it (no dedup,
+    // no persistence, no URL skip: the analysis keeps its raw fan-out). It
+    // fails closed with 503 when it cannot run, as /search does. A request
+    // without `careerLevels` (or with `[]`) keeps the pre-T-2883 path.
+    let jobs = found;
+    if (input.careerLevels?.length) {
+      const filtered = await this.aggregator.aggregateRaw(found, {
+        dedup: false,
+        persist: false,
+        dedupByUrl: false,
+        careerLevels: input.careerLevels,
+        ...(hasExclusionInput(input) ? { exclusions: exclusionSpecFromInput(input) } : {}),
+      });
+      jobs = filtered.jobs;
+    } else if (hasExclusionInput(input)) {
+      jobs = applyJobExclusions(found, exclusionSpecFromInput(input)).kept;
+    }
+    // T-2605 — the summary needs the flag the jobs were scraped with.
+    const analysis = this.analyticsService.analyze(jobs, {
+      enforceAnnualSalary: input.enforceAnnualSalary,
+    });
     this.logger.log(`Analysis complete: ${analysis.summary.totalJobs} jobs, ${analysis.companies.length} companies`);
     return analysis;
   }
@@ -652,15 +807,13 @@ export class JobsController {
       // repeat call returns it instead of re-scraping. Single-source only —
       // on a fan-out at least one failure is normal (e.g. browser_unavailable
       // on browser-less deployments), so a wide rule would disable caching.
-      const singleSourceSites = new Set(perSource.map((d) => d.site));
-      const failedSingleSourceReason =
-        singleSourceSites.size === 1
-          ? perSource.find((d) => !['ok', 'empty'].includes(d.reason))?.reason
-          : undefined;
+      // T-2982 — one source searched in several locations reports one row per
+      // location, so the check covers every row of that one site.
+      const failedSingleSource = failedSingleSourceReason(perSource);
       if (completeness?.complete === false) {
         this.logger.log(`Not caching an incomplete crawl (${completeness.stopReason})`);
-      } else if (failedSingleSourceReason) {
-        this.logger.log(`Not caching a failed single-source result (${failedSingleSourceReason})`);
+      } else if (failedSingleSource) {
+        this.logger.log(`Not caching a failed single-source result (${failedSingleSource})`);
       } else if (isCacheableJobCount(rawJobs.length, cacheMaxJobs)) {
         await this.cacheService.set(cacheParams, toCachedSearch(rawJobs, completeness));
       } else {
@@ -1046,22 +1199,30 @@ export class JobsController {
     if (jobs.length === 0) return 'No results\n';
 
     // Flatten nested objects for CSV
+    // Arrays are joined with "; "; object items (e.g. `locations`, `offices`)
+    // are written as JSON so they do not print as "[object Object]".
+    const joinList = (items: unknown[]): string =>
+      items
+        .map((item) =>
+          item !== null && typeof item === 'object' ? JSON.stringify(item) : String(item ?? ''),
+        )
+        .join('; ');
+
+    // Cells stay raw here; `toCsvCell` guards and quotes them at write time.
     const flatJobs = jobs.map((job) => {
-      const flat: Record<string, string> = {};
+      const flat: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(job)) {
         if (value === null || value === undefined) {
           flat[key] = '';
-        } else if (typeof value === 'object' && !Array.isArray(value)) {
+        } else if (Array.isArray(value)) {
+          flat[key] = joinList(value);
+        } else if (typeof value === 'object' && !(value instanceof Date)) {
           for (const [subKey, subVal] of Object.entries(value as Record<string, any>)) {
             // Nested arrays (e.g. `legitimacy.reasons`) read like top-level ones.
-            flat[`${key}.${subKey}`] = Array.isArray(subVal)
-              ? subVal.join('; ')
-              : String(subVal ?? '');
+            flat[`${key}.${subKey}`] = Array.isArray(subVal) ? joinList(subVal) : (subVal ?? '');
           }
-        } else if (Array.isArray(value)) {
-          flat[key] = value.join('; ');
         } else {
-          flat[key] = String(value);
+          flat[key] = value;
         }
       }
       return flat;
@@ -1076,16 +1237,9 @@ export class JobsController {
     }
     const headerArr = [...headers];
 
-    const escape = (v: string) => {
-      if (v.includes(',') || v.includes('"') || v.includes('\n')) {
-        return `"${v.replace(/"/g, '""')}"`;
-      }
-      return v;
-    };
-
-    const lines = [headerArr.map(escape).join(',')];
+    const lines = [headerArr.map(toCsvCell).join(',')];
     for (const row of flatJobs) {
-      lines.push(headerArr.map((h) => escape(row[h] ?? '')).join(','));
+      lines.push(headerArr.map((h) => toCsvCell(row[h])).join(','));
     }
     return lines.join('\n') + '\n';
   }
