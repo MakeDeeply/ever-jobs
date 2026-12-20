@@ -74,6 +74,20 @@ describe('JobsResolver — cache bound (Spec 1720 / FR-13)', () => {
     expect(cacheService.set).not.toHaveBeenCalled();
   });
 
+  it('serves but does not cache a single-source multi-location result when any location is partial or failed', async () => {
+    const { cacheService, done } = run(
+      2,
+      { 'cache.maxJobs': 5000 },
+      { complete: true, stopReason: null },
+      [
+        { site: '4earth_tech', count: 2, reason: 'ok' },
+        { site: '4earth_tech', count: 0, reason: 'fetch_error' },
+      ],
+    );
+    expect((await done).count).toBe(2);
+    expect(cacheService.set).not.toHaveBeenCalled();
+  });
+
   it('caches a complete crawl', async () => {
     const { cacheService, done } = run(
       2,
