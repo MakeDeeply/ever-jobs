@@ -27,9 +27,12 @@ export const LABS_ACTOR_MAX_CHUNKS = 15;
 export const LABS_ACTOR_JOBS_ARRAY_RE =
   /=\s*\[\{\s*id\s*:\s*["'][^"']*["']\s*,\s*(?:title|team)\s*:\s*["']/;
 /**
- * Detects an explicit empty jobs array inside a recognized hiring chunk
- * (e.g. a chunk carrying the role metadata map or apply form).
+ * Detects an explicit empty jobs array chained with `.map(` inside a recognized
+ * hiring chunk (matching the live `[...].map(...)` shape without tripping on
+ * unrelated `=[]` initializers like `useState([])`).
  */
+export const LABS_ACTOR_EMPTY_JOBS_ARRAY_RE = /=\s*\[\s*\]\s*\.map\s*\(/;
+/** Detects the current on-page `#apply` form (`/api/career-application`). */
 export const LABS_ACTOR_APPLY_FORM_RE =
   /\/api\/career-application|\bid\s*:\s*["']apply["']/;
 /** Apply mailbox by team — the site's own rule (Hardware/Growth go to lane@). */

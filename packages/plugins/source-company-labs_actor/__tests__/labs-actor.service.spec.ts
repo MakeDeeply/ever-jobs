@@ -348,11 +348,18 @@ describe('LabsActorService', () => {
     });
 
     it('returns empty when a recognized hiring chunk explicitly has zero roles or filters match nothing', async () => {
-      const emptyHiringChunk = `"use strict";${splitMapRoleMeta}const u=[];fetch("/api/career-application");`;
+      const emptyHiringChunk = `"use strict";${splitMapRoleMeta}const u=[].map(e=>({...e,...o[e.id]}));fetch("/api/career-application");`;
       respondWith(hiringHtml, mainJs, emptyHiringChunk, unrelatedChunk, unrelatedChunk);
       const emptyBoard = await service.scrape(new ScraperInputDto({}));
       expect(emptyBoard.jobs).toEqual([]);
       expect(emptyBoard.diagnostics?.reason).toBe('empty');
+
+      // An unrelated empty array initializer (e.g. state=[]) in a refactored chunk must not mask a parse failure as empty
+      const brokenHiringChunk = `"use strict";${splitMapRoleMeta}const errors=[];fetch("/api/career-application");`;
+      respondWith(hiringHtml, mainJs, brokenHiringChunk, unrelatedChunk, unrelatedChunk);
+      const broken = await service.scrape(new ScraperInputDto({}));
+      expect(broken.jobs).toEqual([]);
+      expect(broken.diagnostics?.reason).toBe('fetch_error');
 
       respondWith(hiringHtml, mainJs, unrelatedChunk, splitMapChunkWithForm);
       const filtered = await service.scrape(

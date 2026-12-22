@@ -27,6 +27,7 @@ import {
   LABS_ACTOR_CHUNK_PAIR_RE,
   LABS_ACTOR_COMPANY_NAME,
   LABS_ACTOR_DEFAULT_TIMEOUT_SECONDS,
+  LABS_ACTOR_EMPTY_JOBS_ARRAY_RE,
   LABS_ACTOR_JOBS_ARRAY_RE,
   LABS_ACTOR_MAIN_JS_RE,
   LABS_ACTOR_MAX_CHUNKS,
@@ -133,7 +134,10 @@ export class LabsActorService implements IScraper {
         continue;
       }
 
-      if ((roleMeta.size > 0 || hasApplyForm) && /=\s*\[\s*\]/.test(src)) {
+      if (
+        (roleMeta.size > 0 || hasApplyForm) &&
+        LABS_ACTOR_EMPTY_JOBS_ARRAY_RE.test(src)
+      ) {
         sawRecognizedEmptyChunk = true;
       }
     }
