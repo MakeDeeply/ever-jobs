@@ -111,6 +111,7 @@ export class LabsActorService implements IScraper {
     }
 
     let sawRecognizedEmptyChunk = false;
+    let sawMalformedJobsArray = false;
     for (const chunkUrl of chunkUrls.slice(0, LABS_ACTOR_MAX_CHUNKS)) {
       const chunkRes = await client.get<string>(chunkUrl).catch(() => null);
       const src = String(chunkRes?.data ?? '');
@@ -122,10 +123,8 @@ export class LabsActorService implements IScraper {
       if (LABS_ACTOR_JOBS_ARRAY_RE.test(src)) {
         const parsed = this.parseJobsArray(src, roleMeta);
         if (parsed === null) {
-          return {
-            jobs: [],
-            error: 'Actor hiring chunk jobs array was malformed or exceeded the size cap',
-          };
+          sawMalformedJobsArray = true;
+          continue;
         }
         const jobs = parsed
           .map((entry) => this.toJobPost(entry, careersUrl, hasApplyForm))
@@ -142,12 +141,14 @@ export class LabsActorService implements IScraper {
       }
     }
 
-    if (sawRecognizedEmptyChunk) {
+    if (sawRecognizedEmptyChunk && !sawMalformedJobsArray) {
       return { jobs: [] };
     }
     return {
       jobs: [],
-      error: 'no valid hiring jobs array found in Actor webpack chunks',
+      error: sawMalformedJobsArray
+        ? 'Actor hiring chunk jobs array was malformed or exceeded the size cap'
+        : 'no valid hiring jobs array found in Actor webpack chunks',
     };
   }
 

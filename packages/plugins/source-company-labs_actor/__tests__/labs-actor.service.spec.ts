@@ -375,6 +375,14 @@ describe('LabsActorService', () => {
       expect(res.jobs).toEqual([]);
       expect(res.diagnostics?.reason).toBe('fetch_error');
     });
+
+    it('keeps scanning later chunks when an earlier candidate array is malformed', async () => {
+      const malformedChunk = 'var X=[{id:"bad",team:"oops"';
+      respondWith(hiringHtml, mainJs, malformedChunk, splitMapChunkWithForm);
+      const res = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expect(res.diagnostics).toBeUndefined();
+      expect(res.jobs).toHaveLength(6);
+    });
   });
 });
 
