@@ -111,18 +111,18 @@ describe('LabsActorService', () => {
     }
   });
 
-  it('returns an empty diagnostic when no chunk carries the jobs array', async () => {
+  it('returns a fetch_error diagnostic when no chunk carries the jobs array', async () => {
     respondWith(hiringHtml, mainJs, unrelatedChunk, unrelatedChunk, unrelatedChunk);
     const res = await service.scrape(new ScraperInputDto({}));
     expect(res.jobs).toEqual([]);
-    expect(res.diagnostics?.reason).toBe('empty');
+    expect(res.diagnostics?.reason).toBe('fetch_error');
   });
 
-  it('returns an empty diagnostic when the shell has no main bundle', async () => {
+  it('returns a fetch_error diagnostic when the shell has no main bundle', async () => {
     respondWith('<html><body>no scripts</body></html>');
     const res = await service.scrape(new ScraperInputDto({}));
     expect(res.jobs).toEqual([]);
-    expect(res.diagnostics?.reason).toBe('empty');
+    expect(res.diagnostics?.reason).toBe('fetch_error');
   });
 
   it('returns a classified diagnostic when a fetch throws', async () => {
@@ -257,7 +257,116 @@ describe('LabsActorService', () => {
       respondWith(hiringHtml, main, chunk);
       const res = await service.scrape(new ScraperInputDto({}));
       expect(res.jobs).toEqual([]);
-      expect(res.diagnostics?.reason).toBe('empty');
+      expect(res.diagnostics?.reason).toBe('fetch_error');
+    });
+  });
+
+  describe('split-map hiring chunk and dual-format support (Spec 5151 Phase 2)', () => {
+    const splitMapRoleMeta =
+      `const o=JSON.parse('{"gtm":{"slug":"go-to-market-data-partnerships","title":"Go-to-Market & Data Partnerships"},"hardware":{"slug":"hardware-engineer","title":"Hardware Engineer"},"technician":{"slug":"engineering-technician","title":"Engineering Technician"},"ml":{"slug":"machine-learning-engineer-policies","title":"Machine Learning Engineer, Policies"},"deployed":{"slug":"deployed-software-engineer","title":"Deployed Software Engineer"},"intern":{"slug":"summer-intern","title":"Intern (Summer)"},"general":{"slug":"general","title":"General application"}}');`;
+
+    const splitMapRoles = `const u=[` +
+      `{id:"gtm",team:"Growth",location:"Mountain View, CA",type:"Full-time \\xb7 On-site",summary:"Own GTM.",responsibilities:["Build pipeline."],requirementsHeading:"Requirements",requirements:["GTM experience."]},` +
+      `{id:"hardware",team:"Hardware",location:"Mountain View, CA",type:"Full-time \\xb7 On-site",summary:"Design sensing.",responsibilities:["Own electrical design."],requirementsHeading:"Requirements",requirements:["Embedded protocols."]},` +
+      `{id:"technician",team:"Hardware",location:"Mountain View, CA",type:"Full-time \\xb7 On-site",summary:"Build and test devices.",responsibilities:["Assemble units."],requirementsHeading:"What you bring",requirements:["Clean soldering."],niceToHave:["3D printing.","Simple CAD."]},` +
+      `{id:"ml",team:"Autonomy",location:"Mountain View, CA",type:"Full-time \\xb7 On-site",summary:"Train policies.",responsibilities:["Train models."],requirementsHeading:"Requirements",requirements:["3+ years ML."]},` +
+      `{id:"deployed",team:"Field",location:"Mountain View, CA \\xb7 Travel",type:"Full-time \\xb7 Field",summary:"Lead deployments.",responsibilities:["Configure machines."],requirementsHeading:"Requirements",requirements:["C++ or Python."]},` +
+      `{id:"intern",team:"Engineering",location:"Mountain View, CA",type:"Internship \\xb7 On-site",summary:"Summer internship.",responsibilities:["Own a real project."],requirementsHeading:"Requirements",requirements:["Available on-site."]}]` +
+      `.map(e=>({...e,...o[e.id]}));`;
+
+    const splitMapChunkWithForm =
+      `"use strict";${splitMapRoleMeta}${splitMapRoles}` +
+      `function m(){fetch("/api/career-application",{method:"POST"});return jsx("section",{id:"apply"});}`;
+
+    const splitMapChunkWithMailto = `"use strict";${splitMapRoleMeta}${splitMapRoles}`;
+
+    it('extracts all 6 named roles from the split-map chunk, excludes general, and maps per-role URLs and #apply', async () => {
+      respondWith(hiringHtml, mainJs, unrelatedChunk, splitMapChunkWithForm);
+      const res = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expect(res.diagnostics).toBeUndefined();
+      expect(res.jobs).toHaveLength(6);
+      expect(res.jobs.map((j) => j.title)).toEqual([
+        'Go-to-Market & Data Partnerships',
+        'Hardware Engineer',
+        'Engineering Technician',
+        'Machine Learning Engineer, Policies',
+        'Deployed Software Engineer',
+        'Intern (Summer)',
+      ]);
+      expect(res.jobs.find((j) => j.atsId === 'general')).toBeUndefined();
+
+      const tech = res.jobs.find((j) => j.atsId === 'technician')!;
+      expect(tech.id).toBe('labs_actor-technician');
+      expect(tech.jobUrl).toBe('https://labs.actor/hiring/engineering-technician');
+      expect(tech.jobUrlDirect).toBe('https://labs.actor/hiring/engineering-technician');
+      expect(tech.applyUrl).toBe('https://labs.actor/hiring/engineering-technician#apply');
+      expect(tech.description).toContain('What you will do:\n- Assemble units.');
+      expect(tech.description).toContain('What you bring:\n- Clean soldering.');
+      expect(tech.description).toContain('Nice to have:\n- 3D printing.\n- Simple CAD.');
+
+      const deployed = res.jobs.find((j) => j.atsId === 'deployed')!;
+      expect(deployed.location?.city).toBe('Mountain View');
+      expect(deployed.location?.state).toBe('CA');
+      expect(deployed.jobType).toEqual([JobType.FULL_TIME]);
+      expect(deployed.employmentType).toBe('Full-time · Field');
+
+      const intern = res.jobs.find((j) => j.atsId === 'intern')!;
+      expect(intern.jobUrl).toBe('https://labs.actor/hiring/summer-intern');
+      expect(intern.applyUrl).toBe('https://labs.actor/hiring/summer-intern#apply');
+      expect(intern.jobType).toEqual([JobType.INTERNSHIP]);
+      expect(intern.employmentType).toBe('Internship · On-site');
+    });
+
+    it('falls back to team-routed mailto applyUrl when a split-map chunk has no #apply form', async () => {
+      respondWith(hiringHtml, mainJs, unrelatedChunk, splitMapChunkWithMailto);
+      const res = await service.scrape(new ScraperInputDto({ resultsWanted: 100 }));
+      expect(res.jobs).toHaveLength(6);
+
+      const gtm = res.jobs.find((j) => j.atsId === 'gtm')!;
+      expect(gtm.jobUrl).toBe('https://labs.actor/hiring/go-to-market-data-partnerships');
+      expect(gtm.applyUrl).toBe(
+        `mailto:lane@labs.actor?subject=${encodeURIComponent('Go-to-Market & Data Partnerships — application')}`,
+      );
+
+      const ml = res.jobs.find((j) => j.atsId === 'ml')!;
+      expect(ml.applyUrl).toBe(
+        `mailto:shashi@labs.actor?subject=${encodeURIComponent('Machine Learning Engineer, Policies — application')}`,
+      );
+    });
+
+    it('preserves on-domain companyUrl origin when building per-role /hiring/<slug> URLs', async () => {
+      respondWith(hiringHtml, mainJs, unrelatedChunk, splitMapChunkWithForm);
+      const res = await service.scrape(
+        new ScraperInputDto({ companyUrl: 'https://www.labs.actor/hiring?ref=1' }),
+      );
+      expect(res.jobs[0].jobUrl).toBe(
+        'https://www.labs.actor/hiring/go-to-market-data-partnerships',
+      );
+      expect(res.jobs[0].applyUrl).toBe(
+        'https://www.labs.actor/hiring/go-to-market-data-partnerships#apply',
+      );
+    });
+
+    it('returns empty when a recognized hiring chunk explicitly has zero roles or filters match nothing', async () => {
+      const emptyHiringChunk = `"use strict";${splitMapRoleMeta}const u=[];fetch("/api/career-application");`;
+      respondWith(hiringHtml, mainJs, emptyHiringChunk, unrelatedChunk, unrelatedChunk);
+      const emptyBoard = await service.scrape(new ScraperInputDto({}));
+      expect(emptyBoard.jobs).toEqual([]);
+      expect(emptyBoard.diagnostics?.reason).toBe('empty');
+
+      respondWith(hiringHtml, mainJs, unrelatedChunk, splitMapChunkWithForm);
+      const filtered = await service.scrape(
+        new ScraperInputDto({ searchTerm: 'nonexistent-role-xyz' }),
+      );
+      expect(filtered.jobs).toEqual([]);
+      expect(filtered.diagnostics?.reason).toBe('empty');
+    });
+
+    it('returns fetch_error when the main bundle has no webpack chunk map', async () => {
+      respondWith(hiringHtml, '"use strict";console.log("no chunks");');
+      const res = await service.scrape(new ScraperInputDto({}));
+      expect(res.jobs).toEqual([]);
+      expect(res.diagnostics?.reason).toBe('fetch_error');
     });
   });
 });

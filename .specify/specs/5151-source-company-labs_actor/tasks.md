@@ -20,3 +20,6 @@
       mailto routing, empty/error diagnostics, input filters.
 - [x] `jest` green for the package, `tsc --noEmit` clean,
       `lint:docs` clean; `docs/index.md` + `docs/log.md` updated.
+- [x] Phase 2: parse optional `JSON.parse` `{slug,title}` role-metadata map and match both split-map and legacy inline-title jobs arrays
+- [x] Phase 2: support per-role `/hiring/<slug>` URLs, chunk-detected `#apply` vs `mailto:` `applyUrl`, `·`-stripped `jobType`, `requirementsHeading`/`niceToHave`, and `fetch_error` vs `empty` diagnostics
+- [x] Phase 2: extend `labs-actor.service.spec.ts` for live 6-role split-map, legacy inline-title, hybrid apply fallback, and diagnostic cases

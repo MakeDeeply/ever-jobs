@@ -74,3 +74,27 @@ company plugin.
   description composition, per-team apply mailto routing, empty/
   invalid payload diagnostics, `searchTerm`/`location`/`resultsWanted`
   filters.
+
+## Phase 2 (2026-12-22) — Dual-format hiring chunk, per-role URLs, and apply-mode detection
+
+### Problem statement
+The live hiring chunk moved role `title` and `slug` out of the roles array into a separate `JSON.parse('{...}')` metadata map merged by `id` (with a `"general"` entry present only in the map), switched to per-role `/hiring/<slug>` URLs and an on-page `#apply` form (`POST /api/career-application`), and added `requirementsHeading` and optional `niceToHave` fields. Because `LABS_ACTOR_JOBS_ARRAY_RE` required inline `title:"`, the plugin failed to match the hiring chunk and returned 0 jobs.
+
+### Scope
+- Support **both** the new split-map chunk shape and the legacy inline-title chunk shape in `source-company-labs_actor`:
+  - Parse any `JSON.parse('{...}')` `{ [id]: { slug, title } }` metadata map in the hiring chunk (never `eval`).
+  - Anchor the roles array on `=[{id:"...",(title|team):"` so both inline-title and split-map arrays match while still rejecting unrelated arrays like `{id:"excavator",name:...}`.
+  - Merge `title` and `slug` from the metadata map by `id` (inline fields win when present). Entries that exist only in the map (e.g. `"general"`) are naturally excluded because iteration runs over the roles array.
+  - Build `jobUrl`/`jobUrlDirect` as `<origin>/hiring/<slug>` when `slug` is present (preserving the caller's on-domain `companyUrl` origin/base path), falling back to `careersUrl` when no `slug` exists.
+  - Detect the apply mechanism from the hiring chunk: when the chunk contains the on-page apply form (`/api/career-application` or `id:"apply"`), set `applyUrl` to `${jobUrl}#apply`; otherwise keep the legacy per-team `mailto:` CTA (`lane@labs.actor` for Hardware/Growth, `shashi@labs.actor` otherwise).
+  - Strip `· ...` qualifiers from both `location` and `type` before `parseLocationText` / `extractJobType`, preserving raw `employmentType`.
+  - Compose `description` using `requirementsHeading` when present (default `"What we are looking for:"`) and appending `"Nice to have:"` when `niceToHave` is non-empty.
+  - Return a `fetch_error` diagnostic when the shell lacks a main bundle, the main bundle lacks a chunk map, or no chunk carries a parseable hiring array; return `empty` only when a recognized hiring chunk explicitly has zero roles or caller filters match zero roles.
+  - Verified live: 6 named roles (`gtm`, `hardware`, `technician`, `ml`, `deployed`, `intern`).
+
+### Phase 2 test plan
+- Offline unit tests covering:
+  - Live-shaped 6-role split-map chunk (`JSON.parse` metadata map + `"general"` excluded, `/hiring/<slug>` URLs, `#apply` URLs, `Mountain View, CA`, `Internship` + `Full-time` `jobType`, custom `requirementsHeading` + `niceToHave` on `technician`).
+  - Legacy inline-title + `mailto:` chunk fixture (all existing assertions preserved).
+  - Mixed/hybrid cases (e.g. split-map chunk with `mailto:` instead of `#apply` form, and on-domain `companyUrl` preserving origin for `/hiring/<slug>`).
+  - `fetch_error` diagnostics on missing main bundle, missing hiring chunk, or oversized malformed array literal, and `empty` on a confirmed empty roles array or 0-match filter.

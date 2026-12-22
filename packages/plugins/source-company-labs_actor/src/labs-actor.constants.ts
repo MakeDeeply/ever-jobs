@@ -18,12 +18,20 @@ export const LABS_ACTOR_CHUNK_PAIR_RE = /(\d+):"([0-9a-f]+)"/g;
 /** Most chunks to fetch while looking for the hiring chunk. */
 export const LABS_ACTOR_MAX_CHUNKS = 15;
 /**
- * Start of the embedded jobs array: `=[{id:"…",title:"` — the binding name
- * is minified and other chunks ship their own `[{id:…}]` literals (e.g. the
- * machine-spec array `{id:"excavator",name:…}`), so the anchor must match
- * the job-entry shape, not just `id`.
+ * Start of the embedded jobs array: supports both the legacy inline-title shape
+ * (`=[{id:"…",title:"`) and the split-map shape (`=[{id:"…",team:"`, where
+ * `title`/`slug` live in a sibling `JSON.parse('{...}')` map). Other chunks
+ * ship their own `[{id:…}]` literals (e.g. `{id:"excavator",name:…}`), so the
+ * anchor still requires a job-entry second field (`title` or `team`).
  */
-export const LABS_ACTOR_JOBS_ARRAY_RE = /=\s*\[\{id:"[^"]*",title:"/;
+export const LABS_ACTOR_JOBS_ARRAY_RE =
+  /=\s*\[\{\s*id\s*:\s*["'][^"']*["']\s*,\s*(?:title|team)\s*:\s*["']/;
+/**
+ * Detects an explicit empty jobs array inside a recognized hiring chunk
+ * (e.g. a chunk carrying the role metadata map or apply form).
+ */
+export const LABS_ACTOR_APPLY_FORM_RE =
+  /\/api\/career-application|\bid\s*:\s*["']apply["']/;
 /** Apply mailbox by team — the site's own rule (Hardware/Growth go to lane@). */
 export const LABS_ACTOR_APPLY_DEFAULT_EMAIL = 'shashi@labs.actor';
 export const LABS_ACTOR_APPLY_LANE_EMAIL = 'lane@labs.actor';
