@@ -420,7 +420,7 @@ export class LabsActorService implements IScraper {
     const jobType = typeHead ? extractJobType(typeHead.replace(/-/g, ' ')) : null;
     const description = this.composeDescription(entry);
     const jobUrl = this.roleUrl(careersUrl, entry.slug);
-    const applyUrl = hasApplyForm ? `${jobUrl}#apply` : this.applyMailto(entry);
+    const applyUrl = hasApplyForm ? this.withApplyFragment(jobUrl) : this.applyMailto(entry);
 
     return new JobPostDto({
       id: `labs_actor-${entry.id}`,
@@ -451,6 +451,17 @@ export class LabsActorService implements IScraper {
       return `${base.origin}/hiring/${encodeURIComponent(clean)}`;
     } catch {
       return `${LABS_ACTOR_ORIGIN}/hiring/${encodeURIComponent(clean)}`;
+    }
+  }
+
+  /** Replace any existing fragment so form apply links always target `#apply`. */
+  private withApplyFragment(url: string): string {
+    try {
+      const parsed = new URL(url);
+      parsed.hash = 'apply';
+      return parsed.toString();
+    } catch {
+      return `${url.split('#')[0]}#apply`;
     }
   }
 

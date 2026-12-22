@@ -383,6 +383,18 @@ describe('LabsActorService', () => {
       expect(res.diagnostics).toBeUndefined();
       expect(res.jobs).toHaveLength(6);
     });
+
+    it('replaces an existing careersUrl fragment when building #apply for a slugless role', async () => {
+      const sluglessFormChunk =
+        `"use strict";const J=[{id:"ml",title:"ML Engineer",team:"Autonomy",location:"Mountain View, CA",type:"Full-time",summary:"Train.",responsibilities:[],requirements:[]}];` +
+        `fetch("/api/career-application");`;
+      respondWith(hiringHtml, mainJs, sluglessFormChunk);
+      const res = await service.scrape(
+        new ScraperInputDto({ companyUrl: 'https://labs.actor/hiring#openings' }),
+      );
+      expect(res.jobs).toHaveLength(1);
+      expect(res.jobs[0].applyUrl).toBe('https://labs.actor/hiring#apply');
+    });
   });
 });
 
