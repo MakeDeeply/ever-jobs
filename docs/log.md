@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-12-22 — Spec 5151 (Phase 2) — `source-company-labs_actor` dual-format hiring chunk support
+
+**Change:** Updated `source-company-labs_actor` to support both the live split-map hiring chunk (`JSON.parse` `{ [id]: { slug, title } }` metadata map + roles array without inline `title`, verified live with 6 named roles excluding `"general"`) and the legacy inline-title chunk shape. Added per-role `/hiring/<slug>` URL resolution (falling back to `careersUrl`), chunk-detected `#apply` form vs legacy per-team `mailto:` `applyUrl`, `·`-qualifier stripping on `type` as well as `location`, `requirementsHeading` and optional `niceToHave` description sections, and `fetch_error` diagnostics when the shell/main bundle/hiring chunk cannot be located or parsed.
+
+**Files:** `packages/plugins/source-company-labs_actor/src/{labs-actor.constants.ts,labs-actor.types.ts,labs-actor.service.ts}`, `packages/plugins/source-company-labs_actor/__tests__/labs-actor.service.spec.ts`, `.specify/specs/5151-source-company-labs_actor/{spec.md,plan.md,tasks.md}`, `docs/index.md`, `docs/log.md`.
+
 ## 2026-12-20 — Spec 5148 (Phase 2) — 4Earth multi-module discovery and completeness diagnostics
 
 **Change:** Updated `source-company-4earth_tech` to discover careers entry scripts and imported JS modules across the careers shell, read all discovered jobs modules (including on linkless pages), reconcile listed `/careers/<slug>` detail links against parsed job entries, populate per-job `jobUrl`/`jobUrlDirect`/`applyUrl` when detail links exist, and return failure/incomplete diagnostics instead of `empty` when modules or linked details are missing. Added `apps/api/src/jobs/__tests__/partial-source-cache.spec.ts` covering partial-source REST/GraphQL non-caching and retry recovery.

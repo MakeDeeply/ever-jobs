@@ -19,6 +19,7 @@ import {
 import {
   LABS_ACTOR_ALLOWED_HOSTS,
   LABS_ACTOR_APPLY_DEFAULT_EMAIL,
+  LABS_ACTOR_APPLY_FORM_RE,
   LABS_ACTOR_APPLY_LANE_EMAIL,
   LABS_ACTOR_APPLY_LANE_TEAMS,
   LABS_ACTOR_CAREERS_URL,
@@ -26,13 +27,19 @@ import {
   LABS_ACTOR_CHUNK_PAIR_RE,
   LABS_ACTOR_COMPANY_NAME,
   LABS_ACTOR_DEFAULT_TIMEOUT_SECONDS,
+  LABS_ACTOR_EMPTY_JOBS_ARRAY_RE,
   LABS_ACTOR_JOBS_ARRAY_RE,
   LABS_ACTOR_MAIN_JS_RE,
   LABS_ACTOR_MAX_CHUNKS,
   LABS_ACTOR_MAX_LITERAL_CHARS,
   LABS_ACTOR_ORIGIN,
 } from './labs-actor.constants';
-import { LabsActorJobEntry } from './labs-actor.types';
+import { LabsActorJobEntry, LabsActorRoleMeta } from './labs-actor.types';
+
+interface LabsActorFetchResult {
+  jobs: JobPostDto[];
+  error?: string;
+}
 
 @SourcePlugin({
   site: Site.LABS_ACTOR,
@@ -46,15 +53,27 @@ export class LabsActorService implements IScraper {
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
-      if (jobs.length === 0) {
+      const fetched = await this.fetchJobs(input);
+      if (fetched.error) {
         return new JobResponseDto(
           [],
-          new ScrapeDiagnostics('empty', 'no job entries found in the Actor hiring chunk'),
+          new ScrapeDiagnostics('fetch_error', fetched.error),
         );
       }
-      const out = this.applyInput(jobs, input);
+      if (fetched.jobs.length === 0) {
+        return new JobResponseDto(
+          [],
+          new ScrapeDiagnostics('empty', 'no open roles listed in the Actor hiring chunk'),
+        );
+      }
+      const out = this.applyInput(fetched.jobs, input);
       this.logger.log(`Actor: scraped ${out.length} jobs`);
+      if (out.length === 0) {
+        return new JobResponseDto(
+          [],
+          new ScrapeDiagnostics('empty', '0 Actor jobs matched the requested filters'),
+        );
+      }
       return new JobResponseDto(out);
     } catch (error: unknown) {
       const diagnostics = classifyScrapeError(error);
@@ -63,7 +82,7 @@ export class LabsActorService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto): Promise<LabsActorFetchResult> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -75,20 +94,62 @@ export class LabsActorService implements IScraper {
     const careersUrl = this.careersUrl(input);
     const shellRes = await client.get<string>(careersUrl);
     const mainPath = LABS_ACTOR_MAIN_JS_RE.exec(String(shellRes.data ?? ''))?.[1];
-    if (!mainPath) return [];
+    if (!mainPath) {
+      return {
+        jobs: [],
+        error: 'Actor careers shell did not reference a main JS bundle',
+      };
+    }
 
     const mainRes = await client.get<string>(`${LABS_ACTOR_ORIGIN}${mainPath}`);
     const chunkUrls = this.chunkUrls(String(mainRes.data ?? ''));
+    if (chunkUrls.length === 0) {
+      return {
+        jobs: [],
+        error: 'Actor main bundle did not contain a webpack chunk map',
+      };
+    }
+
+    let sawRecognizedEmptyChunk = false;
+    let sawMalformedJobsArray = false;
     for (const chunkUrl of chunkUrls.slice(0, LABS_ACTOR_MAX_CHUNKS)) {
       const chunkRes = await client.get<string>(chunkUrl).catch(() => null);
       const src = String(chunkRes?.data ?? '');
-      if (!LABS_ACTOR_JOBS_ARRAY_RE.test(src)) continue;
-      const jobs = this.parseJobsArray(src)
-        .map((entry) => this.toJobPost(entry, careersUrl))
-        .filter((job): job is JobPostDto => job !== null);
-      if (jobs.length) return jobs;
+      if (!src) continue;
+
+      const roleMeta = this.parseRoleMetaMap(src);
+      const hasApplyForm = LABS_ACTOR_APPLY_FORM_RE.test(src);
+
+      if (LABS_ACTOR_JOBS_ARRAY_RE.test(src)) {
+        const parsed = this.parseJobsArray(src, roleMeta);
+        if (parsed === null) {
+          sawMalformedJobsArray = true;
+          continue;
+        }
+        const jobs = parsed
+          .map((entry) => this.toJobPost(entry, careersUrl, hasApplyForm))
+          .filter((job): job is JobPostDto => job !== null);
+        if (jobs.length > 0) return { jobs };
+        continue;
+      }
+
+      if (
+        (roleMeta.size > 0 || hasApplyForm) &&
+        LABS_ACTOR_EMPTY_JOBS_ARRAY_RE.test(src)
+      ) {
+        sawRecognizedEmptyChunk = true;
+      }
     }
-    return [];
+
+    if (sawRecognizedEmptyChunk && !sawMalformedJobsArray) {
+      return { jobs: [] };
+    }
+    return {
+      jobs: [],
+      error: sawMalformedJobsArray
+        ? 'Actor hiring chunk jobs array was malformed or exceeded the size cap'
+        : 'no valid hiring jobs array found in Actor webpack chunks',
+    };
   }
 
   /**
@@ -129,28 +190,96 @@ export class LabsActorService implements IScraper {
   }
 
   /**
+   * Extract optional `{ [id]: { slug, title } }` role metadata embedded via
+   * `JSON.parse('{...}')` in the hiring chunk. Scanned linearly with a bounded
+   * string slice and parsed with `JSON.parse` (never `eval`).
+   */
+  private parseRoleMetaMap(src: string): Map<string, LabsActorRoleMeta> {
+    const out = new Map<string, LabsActorRoleMeta>();
+    const marker = 'JSON.parse(';
+    let idx = 0;
+    while (idx < src.length) {
+      const hit = src.indexOf(marker, idx);
+      if (hit < 0) break;
+      let pos = hit + marker.length;
+      while (pos < src.length && /\s/.test(src[pos])) pos++;
+      const quote = src[pos];
+      if (quote !== '"' && quote !== "'") {
+        idx = pos + 1;
+        continue;
+      }
+      const end = Math.min(src.length, pos + LABS_ACTOR_MAX_LITERAL_CHARS);
+      let close = -1;
+      for (let i = pos + 1; i < end; i++) {
+        const ch = src[i];
+        if (ch === '\\') {
+          i++;
+        } else if (ch === quote) {
+          close = i;
+          break;
+        }
+      }
+      if (close < 0) {
+        idx = pos + 1;
+        continue;
+      }
+      idx = close + 1;
+      const raw = this.unescapeJs(src.slice(pos + 1, close));
+      if (!raw.startsWith('{') || !raw.includes('"title"')) continue;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+        for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+          if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+          const rec = value as Record<string, unknown>;
+          const title = typeof rec.title === 'string' ? rec.title.trim() : undefined;
+          const slug = typeof rec.slug === 'string' ? rec.slug.trim() : undefined;
+          if (title || slug) {
+            out.set(id, { ...(slug ? { slug } : {}), ...(title ? { title } : {}) });
+          }
+        }
+      } catch {
+        // Ignore unrelated or malformed JSON.parse literals.
+      }
+    }
+    return out;
+  }
+
+  /**
    * The chunk's jobs array is a minified JS literal bound to a name that
    * changes per build — anchored on `=[{id:"` and sliced by balanced
-   * brackets, never evaluated.
+   * brackets, never evaluated. Returns `null` when the matched array literal
+   * is unbalanced or exceeds {@link LABS_ACTOR_MAX_LITERAL_CHARS}.
    */
-  private parseJobsArray(src: string): LabsActorJobEntry[] {
+  private parseJobsArray(
+    src: string,
+    roleMeta: Map<string, LabsActorRoleMeta> = new Map(),
+  ): LabsActorJobEntry[] | null {
     const m = LABS_ACTOR_JOBS_ARRAY_RE.exec(src);
     if (!m) return [];
     const openIdx = src.indexOf('[', m.index);
     const arrayText = this.balancedSlice(src, openIdx);
-    if (!arrayText) return [];
+    if (!arrayText) return null;
     return this.splitTopLevel(arrayText.slice(1, -1))
       .filter((seg) => seg.startsWith('{'))
-      .map((seg) => this.parseEntry(seg))
+      .map((seg) => this.parseEntry(seg, roleMeta))
       .filter((entry): entry is LabsActorJobEntry => entry !== null);
   }
 
-  private parseEntry(objText: string): LabsActorJobEntry | null {
+  private parseEntry(
+    objText: string,
+    roleMeta: Map<string, LabsActorRoleMeta>,
+  ): LabsActorJobEntry | null {
     const id = this.scalarField(objText, 'id');
-    const title = this.scalarField(objText, 'title');
-    if (!id || !title) return null;
+    if (!id) return null;
+    const meta = roleMeta.get(id);
+    const title = this.scalarField(objText, 'title') ?? meta?.title ?? null;
+    if (!title) return null;
+    const slug = this.scalarField(objText, 'slug') ?? meta?.slug;
+    const requirementsHeading = this.scalarField(objText, 'requirementsHeading') ?? undefined;
     return {
       id,
+      ...(slug ? { slug } : {}),
       title,
       team: this.scalarField(objText, 'team') ?? '',
       location: this.scalarField(objText, 'location') ?? '',
@@ -159,7 +288,11 @@ export class LabsActorService implements IScraper {
       responsibilities: this.arrayField(objText, 'responsibilities').map((seg) =>
         this.stripQuotes(seg),
       ),
+      ...(requirementsHeading ? { requirementsHeading } : {}),
       requirements: this.arrayField(objText, 'requirements').map((seg) =>
+        this.stripQuotes(seg),
+      ),
+      niceToHave: this.arrayField(objText, 'niceToHave').map((seg) =>
         this.stripQuotes(seg),
       ),
     };
@@ -274,13 +407,20 @@ export class LabsActorService implements IScraper {
     });
   }
 
-  private toJobPost(entry: LabsActorJobEntry, careersUrl: string): JobPostDto | null {
+  private toJobPost(
+    entry: LabsActorJobEntry,
+    careersUrl: string,
+    hasApplyForm: boolean,
+  ): JobPostDto | null {
     const parsed = entry.location
       ? parseLocationText(this.locationBeforeDot(entry.location))
       : null;
     const location = parsed?.location ?? null;
-    const jobType = entry.type ? extractJobType(entry.type.replace(/-/g, ' ')) : null;
+    const typeHead = entry.type ? this.locationBeforeDot(entry.type) : '';
+    const jobType = typeHead ? extractJobType(typeHead.replace(/-/g, ' ')) : null;
     const description = this.composeDescription(entry);
+    const jobUrl = this.roleUrl(careersUrl, entry.slug);
+    const applyUrl = hasApplyForm ? this.withApplyFragment(jobUrl) : this.applyMailto(entry);
 
     return new JobPostDto({
       id: `labs_actor-${entry.id}`,
@@ -290,9 +430,9 @@ export class LabsActorService implements IScraper {
       title: entry.title,
       companyName: LABS_ACTOR_COMPANY_NAME,
       companyUrl: LABS_ACTOR_ORIGIN,
-      jobUrl: careersUrl,
-      jobUrlDirect: careersUrl,
-      applyUrl: this.applyMailto(entry),
+      jobUrl,
+      jobUrlDirect: jobUrl,
+      applyUrl,
       location,
       ...(location ? { locations: [location] } : {}),
       ...(entry.team ? { department: entry.team } : {}),
@@ -300,6 +440,29 @@ export class LabsActorService implements IScraper {
       jobType: jobType ?? null,
       ...(entry.type ? { employmentType: entry.type } : {}),
     });
+  }
+
+  /** Per-role `/hiring/<slug>` URL when a slug exists, else the careers board URL. */
+  private roleUrl(careersUrl: string, slug?: string): string {
+    const clean = slug?.trim();
+    if (!clean) return careersUrl;
+    try {
+      const base = new URL(careersUrl);
+      return `${base.origin}/hiring/${encodeURIComponent(clean)}`;
+    } catch {
+      return `${LABS_ACTOR_ORIGIN}/hiring/${encodeURIComponent(clean)}`;
+    }
+  }
+
+  /** Replace any existing fragment so form apply links always target `#apply`. */
+  private withApplyFragment(url: string): string {
+    try {
+      const parsed = new URL(url);
+      parsed.hash = 'apply';
+      return parsed.toString();
+    } catch {
+      return `${url.split('#')[0]}#apply`;
+    }
   }
 
   /**
@@ -336,8 +499,14 @@ export class LabsActorService implements IScraper {
       );
     }
     if (entry.requirements.length) {
+      const heading = entry.requirementsHeading?.trim()
+        ? `${entry.requirementsHeading.trim().replace(/:$/, '')}:`
+        : 'What we are looking for:';
+      parts.push([heading, ...entry.requirements.map((p) => `- ${p}`)].join('\n'));
+    }
+    if (entry.niceToHave.length) {
       parts.push(
-        ['What we are looking for:', ...entry.requirements.map((p) => `- ${p}`)].join('\n'),
+        ['Nice to have:', ...entry.niceToHave.map((p) => `- ${p}`)].join('\n'),
       );
     }
     return parts.filter(Boolean).join('\n\n');

@@ -49,4 +49,11 @@ in a lazy chunk):
 - The array binding name is minified per build — anchored on the entry
   shape (`=[{id:"`), not the identifier.
 - A deploy could move roles out of the chunk (e.g. to a CMS) → plugin
-  returns the `empty` diagnostic rather than a crash.
+  returns a `fetch_error` diagnostic rather than silently reporting `empty`.
+
+## Phase 2 (2026-12-22)
+
+1. Extend `LabsActorJobEntry` with optional `slug`, `requirementsHeading`, and `niceToHave`.
+2. Update `labs-actor.constants.ts` with a dual-shape jobs-array anchor (`id` followed by `title` or `team`), `JSON.parse(...)` role-metadata map extractor regex, and `#apply` form detector regex.
+3. Update `labs-actor.service.ts` to parse the optional metadata map, merge `title`/`slug` by `id`, derive per-role `/hiring/<slug>` URLs and chunk-detected `#apply` vs `mailto:` `applyUrl`, strip `·` suffixes on `type` as well as `location`, compose `requirementsHeading` + `niceToHave`, and distinguish `fetch_error` from confirmed `empty`.
+4. Extend `labs-actor.service.spec.ts` with a split-map 6-role fixture alongside the legacy inline-title fixture and diagnostic tests.
