@@ -154,6 +154,104 @@ describe('MundaneCoService', () => {
     expect(res.diagnostics).toBeDefined();
   });
 
+  it('parses the SSR /careers HTML and JobPosting JSON-LD detail pages without opening a browser', async () => {
+    const ssrListing = `
+      <html><body>
+        <details class="dept dept-disclosure">
+          <summary class="dept-h"><h2>Deployment</h2></summary>
+          <ul class="roles">
+            <li>
+              <a href="/careers/deployment-engineer">
+                <span class="role-cell">
+                  <h3>Deployment Engineer, Field</h3>
+                  <span class="role-summary">Get the robot to site.</span>
+                </span>
+                <span class="mono">Full time</span>
+              </a>
+            </li>
+          </ul>
+        </details>
+        <details class="dept dept-disclosure">
+          <summary class="dept-h"><h2>Research</h2></summary>
+          <ul class="roles">
+            <li>
+              <a href="/careers/robot-learning-intern">
+                <span class="role-cell">
+                  <h3>Robot Learning Intern<span class="role-chip mono">Internship</span></h3>
+                  <span class="role-summary">Train policies on force-rich data.</span>
+                </span>
+                <span class="mono">Internship</span>
+              </a>
+            </li>
+            <li><a href="https://evil.example/careers/bad"><h3>Off-host</h3></a></li>
+          </ul>
+        </details>
+      </body></html>
+    `;
+    const detailHtml = `
+      <html><head>
+        <script type="application/ld+json">${JSON.stringify({
+          '@context': 'https://schema.org',
+          '@type': 'JobPosting',
+          title: 'Deployment Engineer, Field',
+          description: '<h2>About the role</h2><p>Build and deploy teleoperation systems.</p>',
+          datePosted: '2026-10-26',
+          employmentType: 'FULL_TIME',
+          jobLocation: {
+            '@type': 'Place',
+            address: {
+              '@type': 'PostalAddress',
+              addressLocality: 'Palo Alto',
+              addressRegion: 'CA',
+              addressCountry: 'US',
+            },
+          },
+          baseSalary: {
+            '@type': 'MonetaryAmount',
+            currency: 'USD',
+            value: {
+              '@type': 'QuantitativeValue',
+              minValue: 95000,
+              maxValue: 140000,
+              unitText: 'YEAR',
+            },
+          },
+        })}</script>
+      </head><body></body></html>
+    `;
+    getMock.mockImplementation((url: string) => {
+      if (url === 'https://mundane.co/careers/deployment-engineer') {
+        return Promise.resolve({ data: detailHtml });
+      }
+      if (url === 'https://mundane.co/careers/robot-learning-intern') {
+        return Promise.reject(new Error('404'));
+      }
+      return Promise.resolve({ data: ssrListing });
+    });
+
+    const res = await service.scrape(new ScraperInputDto({ resultsWanted: 50 }));
+    expect(res.jobs).toHaveLength(2);
+    expect(getPageMock).not.toHaveBeenCalled();
+
+    const field = res.jobs.find((j) => j.atsId === 'deployment-engineer');
+    expect(field?.id).toBe('mundane_co-deployment-engineer');
+    expect(field?.department).toBe('Deployment');
+    expect(field?.jobUrl).toBe('https://mundane.co/careers/deployment-engineer');
+    expect(field?.applyUrl).toBe('https://mundane.co/careers/deployment-engineer#apply');
+    expect(field?.location?.city).toBe('Palo Alto');
+    expect(field?.location?.state).toBe('CA');
+    expect(field?.jobType).toEqual([JobType.FULL_TIME]);
+    expect(field?.compensation?.minAmount).toBe(95000);
+    expect(field?.compensation?.maxAmount).toBe(140000);
+    expect(field?.description).toContain('Build and deploy teleoperation systems.');
+
+    const intern = res.jobs.find((j) => j.atsId === 'robot-learning-intern');
+    expect(intern?.title).toBe('Robot Learning Intern');
+    expect(intern?.department).toBe('Research');
+    expect(intern?.jobType).toEqual([JobType.INTERNSHIP]);
+    expect(intern?.description).toBe('Train policies on force-rich data.');
+  });
+
   it('honors searchTerm, location, offset and resultsWanted', async () => {
     respondOk();
     const res = await service.scrape(

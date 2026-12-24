@@ -1,7 +1,10 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import * as cheerio from 'cheerio';
 import { SourcePlugin } from '@ever-jobs/plugin';
 import {
   classifyScrapeError,
+  CompensationDto,
+  getCompensationInterval,
   IScraper,
   JobPostDto,
   JobResponseDto,
@@ -14,6 +17,8 @@ import {
   BrowserPool,
   createHttpClient,
   describeUrlForLog,
+  extractJobType,
+  markdownConverter,
   parseLocationText,
   pinUrlToHosts,
 } from '@ever-jobs/common';
@@ -91,7 +96,22 @@ export class MundaneCoService implements IScraper, OnModuleDestroy {
 
     const careersUrl = this.careersUrl(input);
     const shellRes = await client.get<string>(careersUrl);
-    const bundleUrl = this.bundleUrl(String(shellRes.data ?? ''));
+    const shellHtml = String(shellRes.data ?? '');
+
+    const ssrRoles = this.parseHtmlRoles(shellHtml);
+    if (ssrRoles.length > 0) {
+      const jobs: JobPostDto[] = [];
+      for (const role of ssrRoles) {
+        const detailHtml = await client
+          .get<string>(role.detailUrl)
+          .then((res) => String(res.data ?? ''))
+          .catch(() => '');
+        jobs.push(this.toSsrJobPost(role, detailHtml));
+      }
+      return jobs;
+    }
+
+    const bundleUrl = this.bundleUrl(shellHtml);
     if (!bundleUrl) return [];
 
     const bundleRes = await client.get<string>(bundleUrl);
@@ -128,6 +148,182 @@ export class MundaneCoService implements IScraper, OnModuleDestroy {
     const m = /src="(\/assets\/[^"]+\.js)"/.exec(shellHtml);
     if (!m) return null;
     return `${MUNDANE_ORIGIN}${m[1]}`;
+  }
+
+  /** Parse SSR role cards from `<details class="dept"><ul class="roles">...`. */
+  private parseHtmlRoles(
+    html: string,
+  ): Array<{
+    slug: string;
+    detailUrl: string;
+    title: string;
+    department: string;
+    summary: string;
+    typeText: string;
+  }> {
+    const $ = cheerio.load(html);
+    const roles: Array<{
+      slug: string;
+      detailUrl: string;
+      title: string;
+      department: string;
+      summary: string;
+      typeText: string;
+    }> = [];
+    const seen = new Set<string>();
+
+    $('details.dept').each((_i, deptEl) => {
+      const dept = $(deptEl);
+      const department = this.normalize(dept.find('summary h2').first().text());
+      dept.find('ul.roles li a[href]').each((_j, linkEl) => {
+        const link = $(linkEl);
+        const href = this.normalize(link.attr('href'));
+        const detailUrl = this.detailUrl(href);
+        if (!detailUrl) return;
+        const slug = new URL(detailUrl).pathname.replace(/^\/careers\//, '').replace(/\/+$/, '');
+        if (!slug || seen.has(slug)) return;
+        seen.add(slug);
+
+        const h3 = link.find('h3').first().clone();
+        h3.find('.role-chip').remove();
+        const title = this.normalize(h3.text());
+        if (!title) return;
+
+        const summary = this.normalize(link.find('.role-summary').first().text());
+        const typeText = this.normalize(link.children('span.mono').first().text());
+        roles.push({ slug, detailUrl, title, department, summary, typeText });
+      });
+    });
+
+    return roles;
+  }
+
+  /** Pin a `/careers/<slug>` path from the listing page to `mundane.co`. */
+  private detailUrl(href: string): string | null {
+    if (!href.startsWith('/careers/')) return null;
+    const pinned = pinUrlToHosts(`${MUNDANE_ORIGIN}${href}`, MUNDANE_ALLOWED_HOSTS);
+    if (!pinned) return null;
+    const parsed = new URL(pinned);
+    if (parsed.pathname !== href || parsed.search || parsed.hash) return null;
+    const slug = parsed.pathname.slice('/careers/'.length);
+    if (!slug || slug.includes('/')) return null;
+    return parsed.href;
+  }
+
+  private toSsrJobPost(
+    role: {
+      slug: string;
+      detailUrl: string;
+      title: string;
+      department: string;
+      summary: string;
+      typeText: string;
+    },
+    detailHtml: string,
+  ): JobPostDto {
+    const ld = this.parseJobPostingJsonLd(detailHtml);
+    const title = this.normalize(ld?.title) || role.title;
+    const rawDesc = typeof ld?.description === 'string' ? ld.description : '';
+    const description =
+      (rawDesc ? markdownConverter(rawDesc) : null) || role.summary || undefined;
+
+    const locationText = this.locationFromJsonLd(ld);
+    const parsedLoc = locationText ? parseLocationText(locationText) : null;
+    const location = parsedLoc?.location ?? null;
+
+    const jobType = this.resolveJobType(
+      typeof ld?.employmentType === 'string' ? ld.employmentType : '',
+      role.typeText,
+      title,
+    );
+    const compensation = this.compensationFromJsonLd(ld);
+    const datePosted =
+      typeof ld?.datePosted === 'string' && ld.datePosted.trim()
+        ? ld.datePosted.trim()
+        : null;
+
+    return new JobPostDto({
+      id: `mundane_co-${role.slug}`,
+      atsId: role.slug,
+      site: Site.MUNDANE_CO,
+      atsType: 'mundane_co',
+      title,
+      companyName: MUNDANE_COMPANY_NAME,
+      companyUrl: MUNDANE_ORIGIN,
+      jobUrl: role.detailUrl,
+      jobUrlDirect: role.detailUrl,
+      applyUrl: `${role.detailUrl}#apply`,
+      location,
+      ...(location ? { locations: [location] } : {}),
+      ...(role.department ? { department: role.department } : {}),
+      ...(description ? { description } : {}),
+      ...(role.typeText ? { employmentType: role.typeText } : {}),
+      jobType: jobType ? [jobType] : null,
+      ...(compensation ? { compensation } : {}),
+      ...(datePosted ? { datePosted } : {}),
+    });
+  }
+
+  private parseJobPostingJsonLd(html: string): Record<string, unknown> | null {
+    if (!html) return null;
+    const $ = cheerio.load(html);
+    let found: Record<string, unknown> | null = null;
+    $('script[type="application/ld+json"]').each((_i, el) => {
+      if (found) return;
+      const text = $(el).text();
+      if (!text) return;
+      try {
+        const parsed = JSON.parse(text) as unknown;
+        const items = Array.isArray(parsed) ? parsed : [parsed];
+        for (const item of items) {
+          if (item && typeof item === 'object' && (item as Record<string, unknown>)['@type'] === 'JobPosting') {
+            found = item as Record<string, unknown>;
+            return;
+          }
+        }
+      } catch {
+        // ignore malformed JSON-LD blocks
+      }
+    });
+    return found;
+  }
+
+  private locationFromJsonLd(ld: Record<string, unknown> | null): string {
+    const loc = ld?.jobLocation;
+    if (!loc || typeof loc !== 'object') return '';
+    const address = (loc as Record<string, unknown>).address;
+    if (!address || typeof address !== 'object') return '';
+    const addr = address as Record<string, unknown>;
+    return [addr.addressLocality, addr.addressRegion, addr.addressCountry]
+      .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+      .join(', ');
+  }
+
+  private compensationFromJsonLd(ld: Record<string, unknown> | null): CompensationDto | null {
+    const salary = ld?.baseSalary;
+    if (!salary || typeof salary !== 'object') return null;
+    const s = salary as Record<string, unknown>;
+    const val = s.value;
+    if (!val || typeof val !== 'object') return null;
+    const v = val as Record<string, unknown>;
+    const minAmount = typeof v.minValue === 'number' ? v.minValue : null;
+    const maxAmount = typeof v.maxValue === 'number' ? v.maxValue : null;
+    if (minAmount === null && maxAmount === null) return null;
+    const currency = typeof s.currency === 'string' && s.currency.trim() ? s.currency.trim() : 'USD';
+    const interval =
+      typeof v.unitText === 'string' ? getCompensationInterval(v.unitText) : null;
+    return new CompensationDto({ minAmount, maxAmount, currency, interval });
+  }
+
+  private resolveJobType(ldType: string, listingType: string, title: string): JobType | null {
+    if (/\b(?:intern(?:ship)?|co[-‑ ]?op)\b/i.test(`${ldType} ${listingType} ${title}`)) {
+      return JobType.INTERNSHIP;
+    }
+    const fromLd = ldType ? extractJobType(ldType.replace(/_/g, ' ')) : null;
+    if (fromLd?.length) return fromLd[0];
+    const fromListing = listingType ? extractJobType(listingType.replace(/-/g, ' ')) : null;
+    if (fromListing?.length) return fromListing[0];
+    return null;
   }
 
   private parseBundleJobs(bundleJs: string): MundaneJobEntry[] {
