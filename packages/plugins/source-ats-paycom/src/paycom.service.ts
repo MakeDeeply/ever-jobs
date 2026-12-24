@@ -23,9 +23,13 @@ import {
   type JobPostingLd,
 } from '@ever-jobs/common';
 import {
+  PAYCOM_BOARD_ORIGIN,
+  PAYCOM_FALLBACK_BOARD_ORIGINS,
   PAYCOM_ROOT_DOMAIN,
   PAYCOM_ALT_DOMAINS,
   PAYCOM_API_ORIGIN,
+  PAYCOM_API_ORIGIN_REGEX,
+  PAYCOM_BOARD_REGION_REGEX,
   PAYCOM_API_SEARCH_PATH,
   PAYCOM_API_DETAIL_PATH,
   PAYCOM_API_COMPANY_NAME_PATH,
@@ -108,18 +112,18 @@ export class PaycomService implements IScraper {
       this.logger.log(`Fetching Paycom board for clientkey: ${clientkey}`);
 
       // Read the public bearer the React board boots for its own API calls.
-      const board = await this.fetchBoard(client, paycomBoardUrl(clientkey));
-      const token = board ? this.extractToken(board) : null;
-      if (!token) {
+      const resolved = await this.fetchBoardWithToken(client, clientkey, input.companyUrl);
+      if (!resolved) {
         this.logger.warn(`No Paycom sessionJWT found for clientkey ${clientkey}`);
         return new JobResponseDto([]);
       }
+      const { boardOrigin, apiOrigin, token } = resolved;
       const auth = { Authorization: `Bearer ${token}` };
 
       // The display name is behind its own endpoint (not the clientkey).
-      const companyName = await this.fetchCompanyName(client, auth);
+      const companyName = await this.fetchCompanyName(client, apiOrigin, auth);
 
-      const previews = await this.fetchPreviews(client, auth, resultsWanted);
+      const previews = await this.fetchPreviews(client, apiOrigin, auth, resultsWanted);
       const seen = new Set<string>();
       const wanted = previews
         .map((preview) => ({ preview, atsId: this.previewId(preview) }))
@@ -128,8 +132,8 @@ export class PaycomService implements IScraper {
 
       for (const { preview, atsId } of wanted) {
         try {
-          const posting = await this.fetchDetail(client, auth, atsId);
-          const job = this.assemble(preview, posting, atsId, clientkey, companyName);
+          const posting = await this.fetchDetail(client, apiOrigin, auth, atsId);
+          const job = this.assemble(preview, posting, atsId, clientkey, companyName, boardOrigin);
           const post = this.toJobPost(job, input.descriptionFormat);
           if (post) jobPosts.push(post);
         } catch (err: any) {
@@ -143,6 +147,81 @@ export class PaycomService implements IScraper {
       this.logger.error(`Paycom scrape error for ${clientkey}: ${err.message}`);
       return new JobResponseDto(jobPosts, jobPosts.length ? undefined : classifyScrapeError(err)); // partial results
     }
+  }
+
+  /**
+   * Fetch the tenant board page and extract its `sessionJWT` + regional API
+   * origin. Uses the `companyUrl` Paycom origin when supplied; when only a
+   * bare `clientkey` is given, tries `www.paycomonline.net` first and falls
+   * back to known regional board hosts if no `sessionJWT` is present.
+   */
+  private async fetchBoardWithToken(
+    client: ReturnType<typeof createHttpClient>,
+    clientkey: string,
+    companyUrl: string | undefined,
+  ): Promise<{ boardOrigin: string; apiOrigin: string; token: string } | null> {
+    const explicitOrigin = this.resolveBoardOrigin(companyUrl);
+    const candidates = explicitOrigin
+      ? [explicitOrigin]
+      : [PAYCOM_BOARD_ORIGIN, ...PAYCOM_FALLBACK_BOARD_ORIGINS];
+
+    for (const boardOrigin of candidates) {
+      const board = await this.fetchBoard(client, paycomBoardUrl(clientkey, boardOrigin));
+      const token = board ? this.extractToken(board) : null;
+      if (board && token) {
+        const apiOrigin = this.resolveApiOrigin(board, boardOrigin);
+        return { boardOrigin, apiOrigin, token };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Extract an allowed HTTPS Paycom board origin from `companyUrl` (e.g.
+   * `https://phx.us-west.paycomonline.net`). Returns null for non-Paycom or
+   * malformed URLs.
+   */
+  private resolveBoardOrigin(companyUrl: string | undefined): string | null {
+    if (!companyUrl) return null;
+    try {
+      const u = new URL(companyUrl);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+      if (u.username || u.password || u.port) return null;
+      const hostname = u.hostname.toLowerCase();
+      if (!this.isPaycomHost(hostname)) return null;
+      return `https://${hostname}`;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Resolve the tenant's regional API origin: prefer the exact origin embedded
+   * in the board HTML, fall back to the region encoded in `boardOrigin`'s
+   * hostname (e.g. `*.us-west.paycomonline.net`), and finally `us-cent`.
+   */
+  private resolveApiOrigin(boardHtml: string, boardOrigin: string): string {
+    const embedded = PAYCOM_API_ORIGIN_REGEX.exec(boardHtml);
+    if (embedded) return embedded[0].toLowerCase();
+    try {
+      const hostname = new URL(boardOrigin).hostname.toLowerCase();
+      const regionMatch = PAYCOM_BOARD_REGION_REGEX.exec(hostname);
+      if (regionMatch) {
+        return `https://portal-applicant-tracking.${regionMatch[1].toLowerCase()}.paycomonline.net`;
+      }
+    } catch {
+      // Fall through to default API origin.
+    }
+    return PAYCOM_API_ORIGIN;
+  }
+
+  private isPaycomHost(hostname: string): boolean {
+    const h = hostname.toLowerCase();
+    return (
+      h === PAYCOM_ROOT_DOMAIN ||
+      h.endsWith(`.${PAYCOM_ROOT_DOMAIN}`) ||
+      PAYCOM_ALT_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`))
+    );
   }
 
   /**
@@ -179,11 +258,12 @@ export class PaycomService implements IScraper {
   /** Resolve the tenant display name via the company-name endpoint. */
   private async fetchCompanyName(
     client: ReturnType<typeof createHttpClient>,
+    apiOrigin: string,
     auth: Record<string, string>,
   ): Promise<string | null> {
     try {
       const response = await client.get<PaycomCompanyNameResponse>(
-        `${PAYCOM_API_ORIGIN}${PAYCOM_API_COMPANY_NAME_PATH}`,
+        `${apiOrigin}${PAYCOM_API_COMPANY_NAME_PATH}`,
         { headers: auth },
       );
       return this.cleanText(response.data?.companyName);
@@ -201,13 +281,14 @@ export class PaycomService implements IScraper {
    */
   private async fetchPreviews(
     client: ReturnType<typeof createHttpClient>,
+    apiOrigin: string,
     auth: Record<string, string>,
     resultsWanted: number,
   ): Promise<PaycomJobPreview[]> {
     const take = Math.max(1, Math.min(resultsWanted, PAYCOM_DEFAULT_RESULTS));
     try {
       const response = await client.post<PaycomSearchResponse>(
-        `${PAYCOM_API_ORIGIN}${PAYCOM_API_SEARCH_PATH}`,
+        `${apiOrigin}${PAYCOM_API_SEARCH_PATH}`,
         { skip: 0, take, filtersForQuery: PAYCOM_SEARCH_FILTERS },
         { headers: { ...auth, 'Content-Type': 'application/json' } },
       );
@@ -231,10 +312,11 @@ export class PaycomService implements IScraper {
    */
   private async fetchDetail(
     client: ReturnType<typeof createHttpClient>,
+    apiOrigin: string,
     auth: Record<string, string>,
     atsId: string,
   ): Promise<PaycomJobPosting | null> {
-    const url = `${PAYCOM_API_ORIGIN}${PAYCOM_API_DETAIL_PATH}/${encodeURIComponent(atsId)}`;
+    const url = `${apiOrigin}${PAYCOM_API_DETAIL_PATH}/${encodeURIComponent(atsId)}`;
     try {
       const response = await client.get<PaycomDetailResponse>(url, { headers: auth });
       const posting = response.data?.jobPosting;
@@ -256,6 +338,7 @@ export class PaycomService implements IScraper {
     atsId: string,
     clientkey: string,
     companyName: string | null,
+    boardOrigin: string = PAYCOM_BOARD_ORIGIN,
   ): PaycomJob {
     const google = jobPostingLdFromNode(detail?.googleJobJson);
     const location =
@@ -263,7 +346,7 @@ export class PaycomService implements IScraper {
 
     return {
       jobId: atsId,
-      url: this.cleanText(google?.url) ?? paycomJobUrl(clientkey, atsId),
+      url: this.cleanText(google?.url) ?? paycomJobUrl(clientkey, atsId, boardOrigin),
       title: this.cleanText(detail?.jobTitle) ?? this.cleanText(preview.jobTitle),
       companyName,
       descriptionHtml: this.bodyHtml(detail, google),
@@ -358,9 +441,7 @@ export class PaycomService implements IScraper {
       try {
         const u = new URL(companyUrl);
         const hostname = u.hostname.toLowerCase();
-        const onBoard =
-          hostname.endsWith(PAYCOM_ROOT_DOMAIN) ||
-          PAYCOM_ALT_DOMAINS.some((d) => hostname === d || hostname.endsWith(`.${d}`));
+        const onBoard = this.isPaycomHost(hostname);
         if (onBoard) {
           const fromKey = this.clientKeyFromUrl(companyUrl);
           if (fromKey) return fromKey;

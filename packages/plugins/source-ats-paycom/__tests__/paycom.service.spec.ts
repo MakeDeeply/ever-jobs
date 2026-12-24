@@ -302,4 +302,140 @@ describe('PaycomService', () => {
 
     expect(res.jobs.map((j) => j.atsId)).toEqual(['1', '2']);
   });
+
+  it('uses the regional boardOrigin and API origin for a us-west companyUrl', async () => {
+    const westBoardOrigin = 'https://phx.us-west.paycomonline.net';
+    const westApiOrigin = 'https://portal-applicant-tracking.us-west.paycomonline.net';
+    const westHtml =
+      boardHtml() +
+      `<script src="${westApiOrigin}/career-portal/sprawl.json"></script>`;
+
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${westBoardOrigin}/v4/ats/web.php/portal/${CLIENTKEY}/career-page`) {
+        return Promise.resolve({ data: westHtml });
+      }
+      if (url === `${westApiOrigin}/api/ats/company-name`) {
+        return Promise.resolve({ data: { companyName: 'QUAISE ENERGY INC' } });
+      }
+      if (url === `${westApiOrigin}/api/ats/job-postings/60339`) {
+        return Promise.resolve({
+          data: { jobPosting: posting({ googleJobJson: undefined }) },
+        });
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+    mockPost.mockImplementation((url: string) => {
+      if (url === `${westApiOrigin}/api/ats/job-posting-previews/search`) {
+        return Promise.resolve({
+          data: { jobPostingPreviews: [preview()], jobPostingPreviewsCount: 1 },
+        });
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`));
+    });
+
+    const res = await service.scrape(
+      input({
+        companySlug: undefined,
+        companyUrl: `${westBoardOrigin}/v4/ats/web.php/portal/${CLIENTKEY}/career-page`,
+      }),
+    );
+
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0].companyName).toBe('QUAISE ENERGY INC');
+    expect(res.jobs[0].jobUrl).toBe(
+      `${westBoardOrigin}/v4/ats/web.php/portal/${CLIENTKEY}/jobs/60339`,
+    );
+    expect(res.jobs[0].applyUrl).toBe(res.jobs[0].jobUrl);
+  });
+
+  it('derives the regional API origin from the board hostname when HTML omits it', async () => {
+    const westBoardOrigin = 'https://phx.us-west.paycomonline.net';
+    const westApiOrigin = 'https://portal-applicant-tracking.us-west.paycomonline.net';
+
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${westBoardOrigin}/v4/ats/web.php/portal/${CLIENTKEY}/career-page`) {
+        return Promise.resolve({ data: boardHtml() });
+      }
+      if (url === `${westApiOrigin}/api/ats/company-name`) {
+        return Promise.resolve({ data: { companyName: 'West Co' } });
+      }
+      if (url === `${westApiOrigin}/api/ats/job-postings/60339`) {
+        return Promise.resolve({ data: { jobPosting: posting() } });
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+    mockPost.mockImplementation((url: string) => {
+      if (url === `${westApiOrigin}/api/ats/job-posting-previews/search`) {
+        return Promise.resolve({
+          data: { jobPostingPreviews: [preview()], jobPostingPreviewsCount: 1 },
+        });
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`));
+    });
+
+    const res = await service.scrape(
+      input({
+        companySlug: undefined,
+        companyUrl: `${westBoardOrigin}/v4/ats/web.php/portal/${CLIENTKEY}/career-page`,
+      }),
+    );
+
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0].companyName).toBe('West Co');
+  });
+
+  it('falls back to regional board origin when bare companySlug gets the www unavailable stub', async () => {
+    const westBoardOrigin = 'https://phx.us-west.paycomonline.net';
+    const westApiOrigin = 'https://portal-applicant-tracking.us-west.paycomonline.net';
+
+    mockGet.mockImplementation((url: string) => {
+      if (url === `https://www.paycomonline.net/v4/ats/web.php/portal/${CLIENTKEY}/career-page`) {
+        return Promise.resolve({
+          data: '<div style="text-align: center;">Job board does not exist or is unavailable at this time.</div>',
+        });
+      }
+      if (url === `${westBoardOrigin}/v4/ats/web.php/portal/${CLIENTKEY}/career-page`) {
+        return Promise.resolve({
+          data: `${boardHtml()}<script src="${westApiOrigin}/career-portal/sprawl.json"></script>`,
+        });
+      }
+      if (url === `${westApiOrigin}/api/ats/company-name`) {
+        return Promise.resolve({ data: { companyName: 'QUAISE ENERGY INC' } });
+      }
+      if (url === `${westApiOrigin}/api/ats/job-postings/60339`) {
+        return Promise.resolve({ data: { jobPosting: posting() } });
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+    mockPost.mockImplementation((url: string) => {
+      if (url === `${westApiOrigin}/api/ats/job-posting-previews/search`) {
+        return Promise.resolve({
+          data: { jobPostingPreviews: [preview()], jobPostingPreviewsCount: 1 },
+        });
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`));
+    });
+
+    const res = await service.scrape(input({ companySlug: CLIENTKEY, companyUrl: undefined }));
+
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0].companyName).toBe('QUAISE ENERGY INC');
+  });
+
+  it('ignores lookalike or credentialed hosts when resolving boardOrigin', async () => {
+    mockApi({});
+
+    const res = await service.scrape(
+      input({
+        companySlug: CLIENTKEY,
+        companyUrl: `https://evilpaycomonline.net/v4/ats/web.php/portal/${CLIENTKEY}/career-page`,
+      }),
+    );
+
+    expect(res.jobs).toHaveLength(1);
+    expect(mockGet).toHaveBeenCalledWith(
+      `https://www.paycomonline.net/v4/ats/web.php/portal/${CLIENTKEY}/career-page`,
+      expect.anything(),
+    );
+  });
 });
