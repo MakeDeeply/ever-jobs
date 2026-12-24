@@ -7,6 +7,16 @@
 
 ## 2026-12-24 — Company plugin parser updates (`comma_ai`, `xlight`, `iperionx`, `mara_inc`, `mundane_co`, `changrobotics_ai`)
 
+### `source-ats-paycom` regional origins & `source-company-xgsenergy` HTTP 403 browser fallback
+
+**Change:**
+- `source-ats-paycom`: preserve HTTPS `*.paycomonline.net` / `*.paycomonline.com` origins from `companyUrl` for board and fallback job URLs (with fallback probing to `phx.us-west.paycomonline.net` when a bare `companySlug` receives an unavailable stub on `www.paycomonline.net`), and resolve the regional applicant-tracking API origin (`portal-applicant-tracking.<region>.paycomonline.net`) from the board HTML or board hostname instead of hardcoding `us-cent`. Verified live on a `us-west` board: 8 roles.
+- `source-company-xgsenergy`: fall back to `BrowserPool` when direct HTTP GET returns HTTP 403, reusing `parseItems()` on the rendered HTML and surfacing non-2xx browser responses as classified diagnostics rather than `empty`.
+
+**Files:** `packages/plugins/source-ats-paycom/src/{paycom.constants.ts,paycom.service.ts}`, `packages/plugins/source-ats-paycom/__tests__/paycom.service.spec.ts`, `packages/plugins/source-company-xgsenergy/src/xgsenergy.service.ts`, `packages/plugins/source-company-xgsenergy/__tests__/xgsenergy.service.spec.ts`, `docs/log.md`.
+
+### Company plugin parser updates (`comma_ai`, `xlight`, `iperionx`, `mara_inc`, `mundane_co`, `changrobotics_ai`)
+
 **Change:** Updated six company source plugins to match live site layout and bundler changes while preserving backward-compatible parsing for existing fixtures:
 - `source-company-comma_ai`: follow 1-hop SvelteKit node-stub `../chunks/*.js` re-exports (prioritizing same-node-prefix chunks, host-pinned to `comma.ai`). Verified live: 11 roles.
 - `source-company-xlight`: support the `.xlc-job` / `.xlc-job__title` / `.xlc-meta` / `a.xlc-btn` Webflow card markup alongside legacy `.careers-item.w-dyn-item` cards. Verified live: 3 roles.
