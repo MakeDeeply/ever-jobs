@@ -191,7 +191,7 @@ export class RipplingService implements IScraper {
       return { jobs: this.extractJobsFromHtml(payload) };
     }
 
-    return { jobs: [] };
+    throw new Error("Unexpected Rippling v2 jobs payload (missing items array)");
   }
 
   private buildPartialDiagnostics(
@@ -347,7 +347,13 @@ export class RipplingService implements IScraper {
         { headers: { Accept: "application/json" } },
       );
       const detail = this.unwrapDetailJob(response.data);
-      if (!detail) return { job, status: "ok" };
+      if (!detail) {
+        return {
+          job,
+          status: "failed",
+          errorMessage: "Unreadable Rippling detail payload",
+        };
+      }
       return {
         status: "ok",
         job: {

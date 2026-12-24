@@ -303,6 +303,42 @@ describe("RipplingService pagination", () => {
     expect(result.diagnostics?.detail).toContain("listing stopped on page 1");
   });
 
+  it("reports diagnostics when a v2 listing response lacks an items array", async () => {
+    mockGet.mockResolvedValueOnce({
+      data: { error: "unexpected payload" },
+    });
+
+    const result = await new RipplingService().scrape({
+      companySlug: "vulcanforms",
+      resultsWanted: 9999,
+    } as ScraperInputDto);
+
+    expect(result.jobs).toEqual([]);
+    expect(result.diagnostics).toBeDefined();
+    expect(result.diagnostics?.detail).toContain("missing items array");
+  });
+
+  it("reports partial diagnostics when a detail response is unreadable", async () => {
+    const listed = job("bad-detail", "Unreadable Detail Role");
+    delete listed.description;
+    mockGet
+      .mockResolvedValueOnce({
+        data: { items: [listed], page: 0, pageSize: 100, totalPages: 1 },
+      })
+      .mockResolvedValueOnce({ data: "<html>error</html>" });
+
+    const result = await new RipplingService().scrape({
+      companySlug: "vulcanforms",
+      resultsWanted: 9999,
+    } as ScraperInputDto);
+
+    expect(result.jobs).toHaveLength(1);
+    expect(result.diagnostics?.reason).toBe("partial");
+    expect(result.diagnostics?.detail).toContain(
+      "Unreadable Rippling detail payload",
+    );
+  });
+
   it.each([
     [
       DescriptionFormat.HTML,
