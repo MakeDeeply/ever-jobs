@@ -1917,4 +1917,84 @@ describe('WorkdayService — Spec 720 / T05', () => {
       expect(byTitle.get('Brand Manager')?.department).toBe('Brand Marketing');
     });
   });
+
+  describe('empty jobReqId fallback', () => {
+    let service: WorkdayService;
+
+    beforeEach(async () => {
+      mockPost.mockReset();
+      mockGet.mockReset();
+      const mod = await Test.createTestingModule({
+        imports: [WorkdayModule],
+      }).compile();
+      service = mod.get(WorkdayService);
+    });
+
+    it('falls back past empty and whitespace jobReqId instead of emitting wd-<company>-', async () => {
+      const postings = [
+        {
+          title: 'Controls Engineer',
+          externalPath: '/job/Waltham-MA/Controls-Engineer/98765',
+          locationsText: 'Waltham, MA',
+        },
+        {
+          title: 'Perception Engineer',
+          externalPath: '/job/Waltham-MA/Perception-Engineer_JR1002',
+          locationsText: 'Waltham, MA',
+          bulletFields: ['JR1002'],
+        },
+        {
+          title: 'Robotics Engineer',
+          externalPath: '/job/Waltham-MA/Robotics-Engineer',
+          locationsText: 'Waltham, MA',
+        },
+        {
+          title: 'Hardware Technician',
+          externalPath: '   ',
+          locationsText: 'Waltham, MA',
+        },
+      ];
+      mockPost.mockResolvedValue({
+        data: { total: postings.length, jobPostings: postings },
+      });
+      mockGet.mockImplementation((url: string) => {
+        const jobReqId = url.includes('Perception-Engineer') ? '   ' : '';
+        return Promise.resolve({
+          data: {
+            jobPostingInfo: {
+              jobReqId,
+              jobDescription: '<p>Role description.</p>',
+            },
+          },
+        });
+      });
+
+      const res = await service.scrape(
+        new ScraperInputDto({
+          siteType: [Site.WORKDAY],
+          companySlug: 'bostondynamics:wd1:Boston_Dynamics',
+          resultsWanted: 10,
+        }),
+      );
+
+      expect(res.jobs).toHaveLength(4);
+      const byTitle = new Map(res.jobs.map((j) => [j.title, j]));
+
+      expect(byTitle.get('Controls Engineer')?.atsId).toBe('98765');
+      expect(byTitle.get('Controls Engineer')?.id).toBe('wd-bostondynamics-98765');
+
+      expect(byTitle.get('Perception Engineer')?.atsId).toBe('JR1002');
+      expect(byTitle.get('Perception Engineer')?.id).toBe('wd-bostondynamics-JR1002');
+
+      expect(byTitle.get('Robotics Engineer')?.atsId).toBe('/job/Waltham-MA/Robotics-Engineer');
+      expect(byTitle.get('Robotics Engineer')?.id).toBe(
+        'wd-bostondynamics-/job/Waltham-MA/Robotics-Engineer',
+      );
+
+      expect(byTitle.get('Hardware Technician')?.atsId).toBeNull();
+      expect(byTitle.get('Hardware Technician')?.id).toBe(
+        'wd-bostondynamics-hardware-technician',
+      );
+    });
+  });
 });

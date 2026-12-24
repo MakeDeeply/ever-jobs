@@ -774,11 +774,12 @@ export class WorkdayService implements IScraper {
     // budget, or a failed request) the list row's requisition id keeps the
     // posting on the id an enriched copy would get; the whole path is last.
     const jobIdMatch = externalPath.match(/\/(\d+)(?:\/|$)/);
+    const reqId = info?.jobReqId?.trim() || null;
     const atsId =
-      info?.jobReqId ??
+      reqId ??
       jobIdMatch?.[1] ??
       workdayListingRequisitionId(listing) ??
-      (externalPath || null);
+      (externalPath.trim() || null);
 
     return new JobPostDto({
       id: `wd-${company}-${atsId ?? title.replace(/\s+/g, '-').toLowerCase()}`,
