@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import * as cheerio from 'cheerio';
 import { SourcePlugin } from '@ever-jobs/plugin';
 import {
@@ -13,16 +13,20 @@ import {
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
-import { BrowserPool, markdownConverter } from '@ever-jobs/common';
-import type { Page } from 'playwright';
 import {
+  createHttpClient,
+  markdownConverter,
+  pinUrlToHosts,
+} from '@ever-jobs/common';
+import {
+  CHANGROBOTICS_AI_ALLOWED_HOSTS,
   CHANGROBOTICS_AI_CAREERS_URL,
   CHANGROBOTICS_AI_COMPANY_NAME,
   CHANGROBOTICS_AI_DEFAULT_RESULTS,
   CHANGROBOTICS_AI_DEFAULT_TIMEOUT_SECONDS,
   CHANGROBOTICS_AI_LIST_SELECTOR,
   CHANGROBOTICS_AI_ORIGIN,
-  CHANGROBOTICS_AI_READY_TIMEOUT_SECONDS,
+  CHANGROBOTICS_AI_ROLE_SELECTOR,
 } from './changrobotics_ai.constants';
 import { ChangroboticsAiJobCard } from './changrobotics_ai.types';
 
@@ -33,12 +37,8 @@ import { ChangroboticsAiJobCard } from './changrobotics_ai.types';
   companyDomains: ['changrobotics.ai'],
 })
 @Injectable()
-export class ChangroboticsAiService implements IScraper, OnModuleDestroy {
+export class ChangroboticsAiService implements IScraper {
   private readonly logger = new Logger(ChangroboticsAiService.name);
-
-  async onModuleDestroy(): Promise<void> {
-    await BrowserPool.close().catch(() => undefined);
-  }
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
     try {
@@ -56,63 +56,81 @@ export class ChangroboticsAiService implements IScraper, OnModuleDestroy {
   }
 
   private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
-    const proxy = input.proxies?.[0];
-    const timeoutMs =
-      (input.requestTimeout ?? CHANGROBOTICS_AI_DEFAULT_TIMEOUT_SECONDS) * 1000;
+    const startUrl = this.careersUrl(input);
+    const listHtml = await this.fetchHtml(startUrl, input);
+    const cards = this.parseListPage(listHtml, startUrl);
+    return cards.map((card) => this.toJobPost(card, startUrl));
+  }
 
-    const page = await BrowserPool.getPage({
-      proxy,
-      stealth: true,
-      headful: true,
-    });
-
-    try {
-      const startUrl = input.companyUrl || CHANGROBOTICS_AI_CAREERS_URL;
-      const listHtml = await this.fetchHtml(
-        startUrl,
-        page,
-        timeoutMs,
-        CHANGROBOTICS_AI_LIST_SELECTOR,
-      );
-      const cards = this.parseListPage(listHtml, startUrl);
-      return cards.map((card) => this.toJobPost(card, startUrl));
-    } finally {
-      await page.close().catch(() => undefined);
-    }
+  private careersUrl(input: ScraperInputDto): string {
+    const requested = this.normalize(input.companyUrl);
+    if (!requested) return CHANGROBOTICS_AI_CAREERS_URL;
+    return (
+      pinUrlToHosts(requested, CHANGROBOTICS_AI_ALLOWED_HOSTS, {
+        upgradeHttp: true,
+      }) ?? CHANGROBOTICS_AI_CAREERS_URL
+    );
   }
 
   protected async fetchHtml(
     url: string,
-    page?: Page,
-    timeoutMs?: number,
-    waitSelector?: string,
+    input?: ScraperInputDto,
   ): Promise<string> {
-    const timeout = timeoutMs ?? CHANGROBOTICS_AI_DEFAULT_TIMEOUT_SECONDS * 1000;
-
-    const p = page ?? (await BrowserPool.getPage({ stealth: true, headful: true }));
-    try {
-      await BrowserPool.navigate(p, url, {
-        waitUntil: 'domcontentloaded',
-        timeout,
-      });
-      const ready = waitSelector ?? CHANGROBOTICS_AI_LIST_SELECTOR;
-      await p
-        .waitForSelector(ready, {
-          timeout: CHANGROBOTICS_AI_READY_TIMEOUT_SECONDS * 1000,
-        })
-        .catch(() => undefined);
-      return p.content();
-    } finally {
-      if (!page) {
-        await p.close().catch(() => undefined);
-      }
-    }
+    const client = createHttpClient({
+      proxies: input?.proxies,
+      caCert: input?.caCert,
+      requestTimeout:
+        input?.requestTimeout ?? CHANGROBOTICS_AI_DEFAULT_TIMEOUT_SECONDS,
+      allowedRedirectHosts: CHANGROBOTICS_AI_ALLOWED_HOSTS,
+    });
+    const res = await client.get<string>(url);
+    return typeof res.data === 'string' ? res.data : String(res.data ?? '');
   }
 
-  private parseListPage(html: string, companyUrl: string): ChangroboticsAiJobCard[] {
+  private parseListPage(html: string, _companyUrl: string): ChangroboticsAiJobCard[] {
     const $ = cheerio.load(html);
     const cards: ChangroboticsAiJobCard[] = [];
     const seen = new Set<string>();
+
+    $(CHANGROBOTICS_AI_ROLE_SELECTOR).each((_i, el) => {
+      const item = $(el);
+      const summary = item.children('summary').first();
+      const title = this.normalize(summary.find('h3').first().text());
+      if (!title) {
+        return;
+      }
+
+      const subtitle = this.normalize(summary.find('p').first().text());
+      const body = item.children('div').first();
+      const descClone = body.clone();
+      descClone.find('a').remove();
+      const descriptionHtml = descClone.html() ?? '';
+
+      const applyLink = body.find('a[href]').first();
+      const applyUrl = this.resolveUrl(
+        applyLink.attr('href')?.trim() ?? null,
+        CHANGROBOTICS_AI_ORIGIN,
+      );
+
+      const contentText = this.normalize(`${subtitle} ${descClone.text()}`);
+      const key = `${title}|${applyUrl ?? ''}`;
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+
+      cards.push({
+        title,
+        descriptionHtml,
+        applyUrl,
+        locationText: contentText,
+        jobTypeText: subtitle || null,
+      });
+    });
+
+    if (cards.length > 0) {
+      return cards;
+    }
 
     $(CHANGROBOTICS_AI_LIST_SELECTOR).each((_i, el) => {
       const item = $(el);
@@ -164,7 +182,10 @@ export class ChangroboticsAiService implements IScraper, OnModuleDestroy {
       : null;
     const location = this.parseLocation(card.locationText);
     const { isRemote, workFromHomeType } = this.parseWorkplace(card.locationText);
-    const jobTypes = this.buildJobTypes(card.locationText, card.title);
+    const jobTypes = this.buildJobTypes(
+      card.jobTypeText !== undefined ? card.jobTypeText : card.locationText,
+      card.title,
+    );
     const employmentType = this.buildEmploymentType(jobTypes);
 
     const id = `changrobotics_ai-${this.slugify(card.title)}`;

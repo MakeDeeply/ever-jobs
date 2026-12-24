@@ -131,4 +131,36 @@ describe('MaraIncService (Spec 5065 — Mara Defense Webflow careers)', () => {
     const { jobs } = await svc.scrape(new ScraperInputDto());
     expect(jobs).toEqual([]);
   });
+
+  it('parses the redesigned .mx-role layout and skips generic company LinkedIn cards', async () => {
+    const svc = makeService(`
+      <html><body>
+        <div class="mx-role">
+          <div><h3>Senior AI engineer</h3><p class="w-dyn-bind-empty"></p></div>
+          <div class="mx-role-meta"><div>San Francisco</div><div>Full time</div></div>
+          <a href="https://www.linkedin.com/company/mara-defense/jobs/" class="mx-role-link">View on LinkedIn</a>
+        </div>
+        <div class="mx-role">
+          <div><h3>Wargamer</h3><p>Robotics Simulation Engineer</p></div>
+          <div class="mx-role-meta"><div>San Francisco</div><div>Full time</div></div>
+          <a href="https://www.linkedin.com/jobs/search/?currentJobId=4319315742&amp;f_C=106424884" class="mx-role-link">View on LinkedIn</a>
+        </div>
+        <div class="mx-role">
+          <div><h3>Bitcaster</h3><p>Embedded Systems / Electrical</p></div>
+          <div class="mx-role-meta"><div>San Francisco</div><div>Full time</div></div>
+          <a href="https://www.linkedin.com/jobs/search/?currentJobId=4326623829&amp;f_C=106424884" class="mx-role-link">View on LinkedIn</a>
+        </div>
+      </body></html>
+    `);
+    const { jobs } = await svc.scrape(new ScraperInputDto());
+    expect(jobs).toHaveLength(2);
+    expect(jobs.map((j) => j.title)).toEqual([
+      'Wargamer (Robotics Simulation Engineer)',
+      'Bitcaster (Embedded Systems / Electrical)',
+    ]);
+    expect(jobs[0].id).toBe('mara_inc-wargamer-robotics-simulation-engineer');
+    expect(jobs[0].location?.city).toBe('San Francisco');
+    expect(jobs[0].jobType).toEqual([JobType.FULL_TIME]);
+    expect(jobs[0].applyUrl).toContain('currentJobId=4319315742');
+  });
 });

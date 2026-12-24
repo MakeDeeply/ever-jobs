@@ -106,4 +106,29 @@ describe('IperionxService', () => {
     const { jobs } = await svc.scrape(new ScraperInputDto());
     expect(jobs).toEqual([]);
   });
+
+  it('parses the redesigned .ix-accordion__item layout with pipe-separated location', async () => {
+    const svc = makeService(`
+      <html><body>
+        <div class="ix-accordion__item">
+          <button class="ix-accordion__header">
+            <span class="ix-accordion__title">Process Engineer | Virginia</span>
+          </button>
+          <div class="ix-accordion__body">
+            <div class="ix-accordion__description">
+              <p>IperionX is seeking a Process Engineer in Southern Virginia.</p>
+            </div>
+            <a href="https://www.indeed.com/job/process-engineer-6ce05683d1c4ffab" class="ix-accordion__item-cta">Apply Now</a>
+          </div>
+        </div>
+      </body></html>
+    `);
+    const { jobs } = await svc.scrape(new ScraperInputDto());
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].id).toBe('iperionx-process-engineer-6ce05683d1c4ffab');
+    expect(jobs[0].title).toBe('Process Engineer');
+    expect(jobs[0].location?.state).toBe('VA');
+    expect(jobs[0].description).toContain('Process Engineer');
+    expect(jobs[0].applyUrl).toBe('https://www.indeed.com/job/process-engineer-6ce05683d1c4ffab');
+  });
 });

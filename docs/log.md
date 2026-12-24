@@ -5,6 +5,18 @@
 
 ---
 
+## 2026-12-24 — Company plugin parser updates (`comma_ai`, `xlight`, `iperionx`, `mara_inc`, `mundane_co`, `changrobotics_ai`)
+
+**Change:** Updated six company source plugins to match live site layout and bundler changes while preserving backward-compatible parsing for existing fixtures:
+- `source-company-comma_ai`: follow 1-hop SvelteKit node-stub `../chunks/*.js` re-exports (prioritizing same-node-prefix chunks, host-pinned to `comma.ai`). Verified live: 11 roles.
+- `source-company-xlight`: support the `.xlc-job` / `.xlc-job__title` / `.xlc-meta` / `a.xlc-btn` Webflow card markup alongside legacy `.careers-item.w-dyn-item` cards. Verified live: 3 roles.
+- `source-company-iperionx`: support `.ix-accordion__item` / `.ix-accordion__title` / `.ix-accordion__description` cards and ` | ` title/location separators alongside legacy `.pr-10.py-10` cards. Verified live: 1 role.
+- `source-company-mara_inc`: support `.mx-role` / `h3` / `p` / `.mx-role-meta > div` cards alongside legacy `.mr-job-content-box` cards. Verified live: 2 roles.
+- `source-company-mundane_co`: parse SSR `/careers` `<details class="dept"><ul class="roles">` HTML and per-role `JobPosting` JSON-LD detail pages over plain HTTP (no Playwright required for the live site), keeping legacy bundle fallback. Verified live: 15 roles.
+- `source-company-changrobotics_ai`: switch to plain HTTP (`createHttpClient`, host-pinned to `changrobotics.ai`) and parse Next.js SSR `<details class="group/role">` role cards alongside legacy Wix accordion markup. Verified live: 10 roles.
+
+**Files:** `packages/plugins/source-company-{comma_ai,xlight,iperionx,mara_inc,mundane_co,changrobotics_ai}/src/*`, `packages/plugins/source-company-{comma_ai,xlight,iperionx,mara_inc,mundane_co,changrobotics_ai}/__tests__/*`, `docs/log.md`.
+
 ## 2026-12-23 — `source-ats-workday` empty `jobReqId` fallback fix
 
 **Change:** Fixed `WorkdayService` `atsId`/`id` resolution so an empty or whitespace-only `info.jobReqId` no longer short-circuits the `??` fallback chain and produces a truncated `wd-<company>-` ID. Both `info?.jobReqId` and `externalPath` are now trimmed and coerced to `null` when empty before falling through to `jobIdMatch?.[1]`, `workdayListingRequisitionId(listing)`, `externalPath`, and finally the title slug.

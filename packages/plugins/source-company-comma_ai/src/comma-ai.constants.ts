@@ -16,6 +16,13 @@ export const COMMA_AI_ALLOWED_HOSTS: readonly string[] = ['comma.ai'];
  */
 export const COMMA_AI_NODE_CHUNK_RE =
   /["'](\/_app\/immutable\/nodes\/[^"']+\.js)["']/g;
+/**
+ * SvelteKit node stubs may re-export the page component from a sibling
+ * `../chunks/<name>.js` module (`import{P as m}from"../chunks/5.BHu14H7o.js"`).
+ * Group 1 is the plain chunk filename (no slashes, traversal, query, or hash).
+ */
+export const COMMA_AI_IMPORTED_CHUNK_RE =
+  /\bfrom\s*["']\.\.\/chunks\/([^"'/?#\\]+\.js)["']/g;
 /** Most chunks to fetch while looking for the jobs array. */
 export const COMMA_AI_MAX_CHUNKS = 6;
 /**

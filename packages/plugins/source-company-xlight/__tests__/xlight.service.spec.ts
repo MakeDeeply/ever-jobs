@@ -104,6 +104,36 @@ describe('XlightService', () => {
     expect(res.diagnostics?.reason).toBe('empty');
   });
 
+  it('parses the current .xlc-job layout with middle-dot metadata', async () => {
+    respondWith(`
+      <html><body>
+        <div class="xlc-job">
+          <div class="xlc-col">
+            <div class="xlc-h3 xlc-job__title">Accelerator Physicist</div>
+            <div class="xlc-meta">Engineering · Full time · Remote · United States</div>
+          </div>
+          <a class="xlc-btn xlc-btn--sm" href="https://www.linkedin.com/jobs/view/4469944269/">Apply</a>
+        </div>
+        <div class="xlc-job">
+          <div class="xlc-col">
+            <div class="xlc-h3 xlc-job__title">Software Engineer III</div>
+            <div class="xlc-meta">Engineering · Full time · Hybrid · SF Bay Area</div>
+          </div>
+          <a class="xlc-btn xlc-btn--sm" href="https://www.linkedin.com/jobs/view/4475998869/">Apply</a>
+        </div>
+      </body></html>
+    `);
+    const res = await service.scrape(new ScraperInputDto({}));
+    expect(res.jobs).toHaveLength(2);
+    expect(res.jobs[0].id).toBe('xlight-4469944269');
+    expect(res.jobs[0].department).toBe('Engineering');
+    expect(res.jobs[0].jobType).toContain(JobType.FULL_TIME);
+    expect(res.jobs[0].workFromHomeType).toBe('Remote');
+    expect(res.jobs[0].location?.country).toBe('United States');
+    expect(res.jobs[1].id).toBe('xlight-4475998869');
+    expect(res.jobs[1].workFromHomeType).toBe('Hybrid');
+  });
+
   it('maps a fetch failure to classified diagnostics', async () => {
     getMock.mockRejectedValue(new Error('socket hangup'));
     const res = await service.scrape(new ScraperInputDto({}));

@@ -3,4 +3,5 @@ export interface ChangroboticsAiJobCard {
   descriptionHtml: string;
   applyUrl: string | null;
   locationText: string | null;
+  jobTypeText?: string | null;
 }
