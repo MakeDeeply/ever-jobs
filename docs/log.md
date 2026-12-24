@@ -7,6 +7,15 @@
 
 ## 2026-12-24 — Company plugin parser updates (`comma_ai`, `xlight`, `iperionx`, `mara_inc`, `mundane_co`, `changrobotics_ai`)
 
+### `source-ats-rippling` v2 JSON API migration, 404 detail circuit-breaker, and partial diagnostics
+
+**Change:**
+- `source-ats-rippling`: switched both listing (`pageSize=100`, honoring `totalPages`) and job-detail requests from `https://ats.rippling.com` (Cloudflare-challenged HTML / retired `/api/v2/board/...` detail path) to Rippling's public v2 JSON API at `https://api.rippling.com/platform/api/ats/v2/board/{slug}/jobs` (preserving `__NEXT_DATA__` HTML parsing as fallback).
+- Added a 404 detail circuit-breaker that skips remaining detail fetches when the initial batch consistently returns HTTP 404, and surfaced `partial` `ScrapeDiagnostics` when detail fetches fail or pagination stops partway through.
+- Verified live: `pdwcareers` (21/21 roles with descriptions) and `vulcanforms` (101/101 roles with descriptions).
+
+**Files:** `packages/plugins/source-ats-rippling/src/{rippling.constants.ts,rippling.service.ts}`, `packages/plugins/source-ats-rippling/__tests__/rippling.service.spec.ts`, `docs/log.md`.
+
 ### `source-ats-paycom` regional origins & `source-company-xgsenergy` HTTP 403 browser fallback
 
 **Change:**

@@ -32,6 +32,7 @@ import {
   RIPPLING_DETAIL_CONCURRENCY,
   RIPPLING_HEADERS,
   ripplingDetailUrl,
+  ripplingJobsUrl,
 } from "./rippling.constants";
 import {
   RipplingJob,
@@ -73,30 +74,39 @@ export class RipplingService implements IScraper {
     const listedJobs: RipplingJob[] = [];
     const seenJobIds = new Set<string>();
     let diagnostics: ScrapeDiagnostics | undefined;
+    let paginationError:
+      | { page: number; diagnostics: ScrapeDiagnostics }
+      | undefined;
 
     for (let page = 0; listedJobs.length < resultsWanted; page++) {
       const url = this.buildJobsUrl(companySlug, page);
       let jobs: RipplingJob[];
+      let totalPages: number | undefined;
 
       try {
         this.logger.log(
           `Fetching Rippling jobs for ${companySlug}, page ${page}`,
         );
-        const response = await client.get(url);
-        const html: string =
-          typeof response.data === "string"
-            ? response.data
-            : JSON.stringify(response.data);
-        jobs = this.extractJobsFromHtml(html);
+        const response = await client.get<unknown>(url, {
+          headers: { Accept: "application/json" },
+        });
+        const extracted = this.extractJobsFromResponse(response.data);
+        jobs = extracted.jobs;
+        totalPages = extracted.totalPages;
       } catch (err: any) {
         const message = `Rippling page ${page} failed for ${companySlug}: ${err.message}`;
         if (page === 0) {
           this.logger.error(message);
           diagnostics = classifyScrapeError(err);
-        } else
+        } else {
           this.logger.warn(
             `${message}; returning ${listedJobs.length} partial results`,
           );
+          paginationError = {
+            page,
+            diagnostics: classifyScrapeError(err),
+          };
+        }
         break;
       }
 
@@ -121,13 +131,11 @@ export class RipplingService implements IScraper {
       // Rippling may redirect an out-of-range page to an earlier page. A page
       // with no unseen source IDs is therefore the reliable exhaustion signal.
       if (newJobsOnPage === 0) break;
+      if (totalPages !== undefined && page + 1 >= totalPages) break;
     }
 
-    const enrichedJobs = await this.enrichJobsFromDetails(
-      client,
-      listedJobs,
-      companySlug,
-    );
+    const { jobs: enrichedJobs, stats: detailStats } =
+      await this.enrichJobsFromDetails(client, listedJobs, companySlug);
     const jobPosts = enrichedJobs
       .map((job) => {
         try {
@@ -141,18 +149,95 @@ export class RipplingService implements IScraper {
       })
       .filter((post): post is JobPostDto => post !== null);
 
+    if (jobPosts.length > 0) {
+      diagnostics = this.buildPartialDiagnostics(
+        paginationError,
+        detailStats,
+        listedJobs.length,
+      );
+    }
+
     this.logger.log(
       `Rippling: scraped ${jobPosts.length} jobs for ${companySlug}`,
     );
-    return new JobResponseDto(
-      jobPosts,
-      jobPosts.length ? undefined : diagnostics,
-    );
+    return new JobResponseDto(jobPosts, diagnostics);
   }
 
   private buildJobsUrl(companySlug: string, page: number): string {
-    const slug = encodeURIComponent(companySlug);
-    return `${RIPPLING_BASE_URL}/${slug}/jobs?page=${page}&jobBoardSlug=${slug}`;
+    return ripplingJobsUrl(companySlug, page);
+  }
+
+  private extractJobsFromResponse(payload: unknown): {
+    jobs: RipplingJob[];
+    totalPages?: number;
+  } {
+    if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+      const record = payload as { items?: unknown; totalPages?: unknown };
+      if (Array.isArray(record.items)) {
+        const jobs = record.items.filter((item): item is RipplingJob =>
+          this.isRipplingJob(item),
+        );
+        const totalPages =
+          typeof record.totalPages === "number" &&
+          Number.isFinite(record.totalPages) &&
+          record.totalPages >= 0
+            ? record.totalPages
+            : undefined;
+        return { jobs, totalPages };
+      }
+    }
+
+    if (typeof payload === "string") {
+      return { jobs: this.extractJobsFromHtml(payload) };
+    }
+
+    return { jobs: [] };
+  }
+
+  private buildPartialDiagnostics(
+    paginationError:
+      | { page: number; diagnostics: ScrapeDiagnostics }
+      | undefined,
+    detailStats: {
+      attempted: number;
+      succeeded: number;
+      failed: number;
+      skipped: number;
+      notFoundFailures: number;
+      abortedOn404: boolean;
+      firstFailureDetail?: string;
+    },
+    totalListed: number,
+  ): ScrapeDiagnostics | undefined {
+    const reasons: string[] = [];
+
+    if (paginationError) {
+      const suffix = paginationError.diagnostics.detail
+        ? `: ${paginationError.diagnostics.detail}`
+        : "";
+      reasons.push(
+        `listing stopped on page ${paginationError.page} (${paginationError.diagnostics.reason}${suffix})`,
+      );
+    }
+
+    if (detailStats.failed > 0 || detailStats.skipped > 0) {
+      if (detailStats.abortedOn404 && detailStats.skipped > 0) {
+        reasons.push(
+          `job details incomplete: ${detailStats.failed} failed with HTTP 404 and ${detailStats.skipped} skipped after consistent 404s (${detailStats.succeeded}/${totalListed} enriched)`,
+        );
+      } else {
+        const example = detailStats.firstFailureDetail
+          ? `; ${detailStats.firstFailureDetail}`
+          : "";
+        reasons.push(
+          `job details incomplete: ${detailStats.failed}/${detailStats.attempted} detail requests failed (${detailStats.succeeded}/${totalListed} enriched${example})`,
+        );
+      }
+    }
+
+    return reasons.length > 0
+      ? new ScrapeDiagnostics("partial", reasons.join("; "))
+      : undefined;
   }
 
   private getSourceIdentity(job: RipplingJob): string | null {
@@ -167,8 +252,28 @@ export class RipplingService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     jobs: RipplingJob[],
     companySlug: string,
-  ): Promise<RipplingJob[]> {
+  ): Promise<{
+    jobs: RipplingJob[];
+    stats: {
+      attempted: number;
+      succeeded: number;
+      failed: number;
+      skipped: number;
+      notFoundFailures: number;
+      abortedOn404: boolean;
+      firstFailureDetail?: string;
+    };
+  }> {
     const enriched: RipplingJob[] = [];
+    const stats = {
+      attempted: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 0,
+      notFoundFailures: 0,
+      abortedOn404: false,
+      firstFailureDetail: undefined as string | undefined,
+    };
 
     for (
       let index = 0;
@@ -181,22 +286,60 @@ export class RipplingService implements IScraper {
       );
 
       settled.forEach((result, batchIndex) => {
-        enriched.push(
-          result.status === "fulfilled" ? result.value : batch[batchIndex],
-        );
+        if (result.status === "fulfilled") {
+          const outcome = result.value;
+          enriched.push(outcome.job);
+          if (outcome.status === "ok") {
+            stats.attempted++;
+            stats.succeeded++;
+          } else if (outcome.status === "failed") {
+            stats.attempted++;
+            stats.failed++;
+            if (outcome.httpStatus === 404) stats.notFoundFailures++;
+            if (!stats.firstFailureDetail && outcome.errorMessage) {
+              stats.firstFailureDetail = outcome.errorMessage;
+            }
+          }
+        } else {
+          enriched.push(batch[batchIndex]);
+          stats.attempted++;
+          stats.failed++;
+        }
       });
+
+      const remaining = jobs.length - (index + batch.length);
+      if (
+        stats.succeeded === 0 &&
+        stats.notFoundFailures > 0 &&
+        stats.notFoundFailures === stats.failed
+      ) {
+        stats.abortedOn404 = true;
+        if (remaining > 0) {
+          this.logger.warn(
+            `Rippling detail endpoint returned HTTP 404 for all ${stats.notFoundFailures} initial jobs for ${companySlug}; skipping remaining ${remaining} detail requests`,
+          );
+          enriched.push(...jobs.slice(index + batch.length));
+          stats.skipped += remaining;
+        }
+        break;
+      }
     }
 
-    return enriched;
+    return { jobs: enriched, stats };
   }
 
   private async enrichJobFromDetail(
     client: ReturnType<typeof createHttpClient>,
     job: RipplingJob,
     companySlug: string,
-  ): Promise<RipplingJob> {
+  ): Promise<{
+    job: RipplingJob;
+    status: "ok" | "skipped" | "failed";
+    httpStatus?: number;
+    errorMessage?: string;
+  }> {
     const sourceId = this.getSourceIdentity(job);
-    if (!sourceId) return job;
+    if (!sourceId) return { job, status: "skipped" };
 
     try {
       const response = await client.get<unknown>(
@@ -204,39 +347,55 @@ export class RipplingService implements IScraper {
         { headers: { Accept: "application/json" } },
       );
       const detail = this.unwrapDetailJob(response.data);
-      if (!detail) return job;
+      if (!detail) return { job, status: "ok" };
       return {
-        ...job,
-        description: this.hasDescription(detail.description)
-          ? detail.description
-          : job.description,
-        applyUrl: this.nonEmptyString(detail.applyUrl) ?? job.applyUrl,
-        companyName:
-          this.nonEmptyString(detail.companyName) ?? job.companyName,
-        createdOn: this.nonEmptyString(detail.createdOn) ?? job.createdOn,
-        employmentType:
-          this.nonEmptyString(detail.employmentType?.label) != null
-            ? detail.employmentType
-            : job.employmentType,
-        locations:
-          detail.locations && detail.locations.length > 0
-            ? detail.locations
-            : job.locations,
-        workLocations:
-          detail.workLocations && detail.workLocations.length > 0
-            ? detail.workLocations
-            : job.workLocations,
-        payRangeDetails:
-          detail.payRangeDetails && detail.payRangeDetails.length > 0
-            ? detail.payRangeDetails
-            : job.payRangeDetails,
+        status: "ok",
+        job: {
+          ...job,
+          description: this.hasDescription(detail.description)
+            ? detail.description
+            : job.description,
+          applyUrl: this.nonEmptyString(detail.applyUrl) ?? job.applyUrl,
+          companyName:
+            this.nonEmptyString(detail.companyName) ?? job.companyName,
+          createdOn: this.nonEmptyString(detail.createdOn) ?? job.createdOn,
+          employmentType:
+            this.nonEmptyString(detail.employmentType?.label) != null
+              ? detail.employmentType
+              : job.employmentType,
+          locations:
+            detail.locations && detail.locations.length > 0
+              ? detail.locations
+              : job.locations,
+          workLocations:
+            detail.workLocations && detail.workLocations.length > 0
+              ? detail.workLocations
+              : job.workLocations,
+          payRangeDetails:
+            detail.payRangeDetails && detail.payRangeDetails.length > 0
+              ? detail.payRangeDetails
+              : job.payRangeDetails,
+        },
       };
     } catch (err: any) {
+      const httpStatus = this.extractHttpStatus(err);
+      const errorMessage =
+        typeof err?.message === "string" ? err.message : String(err);
       this.logger.warn(
-        `Rippling detail failed for ${sourceId}: ${err.message}`,
+        `Rippling detail failed for ${sourceId}: ${errorMessage}`,
       );
-      return job;
+      return { job, status: "failed", httpStatus, errorMessage };
     }
+  }
+
+  private extractHttpStatus(err: unknown): number | undefined {
+    if (!err || typeof err !== "object") return undefined;
+    const record = err as { response?: { status?: unknown }; status?: unknown };
+    if (typeof record.response?.status === "number") {
+      return record.response.status;
+    }
+    if (typeof record.status === "number") return record.status;
+    return undefined;
   }
 
   private unwrapDetailJob(payload: unknown): RipplingJob | null {
