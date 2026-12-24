@@ -5,11 +5,18 @@ import { ScraperInputDto, Site } from '@ever-jobs/models';
 const careersHtml = readFileSync(join(__dirname, 'fixtures', 'careers.html'), 'utf8');
 
 const getMock = jest.fn();
+const getPageMock = jest.fn();
+const navigateMock = jest.fn();
 jest.mock('@ever-jobs/common', () => {
   const actual = jest.requireActual('@ever-jobs/common');
   return {
     ...actual,
     createHttpClient: jest.fn(() => ({ get: getMock })),
+    BrowserPool: {
+      ...actual.BrowserPool,
+      getPage: (...args: unknown[]) => getPageMock(...args),
+      navigate: (...args: unknown[]) => navigateMock(...args),
+    },
   };
 });
 
@@ -26,6 +33,8 @@ describe('XgsEnergyService', () => {
 
   beforeEach(() => {
     getMock.mockReset();
+    getPageMock.mockReset();
+    navigateMock.mockReset();
     service = new XgsEnergyService();
   });
 
@@ -114,6 +123,79 @@ describe('XgsEnergyService', () => {
     const res = await service.scrape(new ScraperInputDto({}));
     expect(res.jobs).toEqual([]);
     expect(res.diagnostics?.reason).toBeDefined();
+    expect(getPageMock).not.toHaveBeenCalled();
+  });
+
+  it('falls back to BrowserPool on HTTP 403 and parses the rendered page', async () => {
+    const err403 = Object.assign(new Error('Request failed with status code 403'), {
+      response: { status: 403 },
+    });
+    getMock.mockRejectedValue(err403);
+
+    const closeMock = jest.fn().mockResolvedValue(undefined);
+    const waitForSelectorMock = jest.fn().mockResolvedValue(undefined);
+    const contentMock = jest.fn().mockResolvedValue(careersHtml);
+    const fakePage = {
+      waitForSelector: waitForSelectorMock,
+      content: contentMock,
+      close: closeMock,
+    };
+    getPageMock.mockResolvedValue(fakePage);
+    navigateMock.mockResolvedValue(undefined);
+
+    const res = await service.scrape(new ScraperInputDto({ resultsWanted: 9999 }));
+
+    expect(getPageMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).toHaveBeenCalledWith(
+      fakePage,
+      'https://www.xgsenergy.com/careers/',
+      expect.objectContaining({ waitUntil: 'domcontentloaded' }),
+    );
+    expect(closeMock).toHaveBeenCalledTimes(1);
+    expect(res.jobs).toHaveLength(7);
+    expect(res.diagnostics).toBeUndefined();
+  });
+
+  it('closes the browser page and returns a diagnostic if the 403 browser fallback fails', async () => {
+    const err403 = Object.assign(new Error('Request failed with status code 403'), {
+      response: { status: 403 },
+    });
+    getMock.mockRejectedValue(err403);
+
+    const closeMock = jest.fn().mockResolvedValue(undefined);
+    getPageMock.mockResolvedValue({
+      waitForSelector: jest.fn(),
+      content: jest.fn(),
+      close: closeMock,
+    });
+    navigateMock.mockRejectedValue(new Error('net::ERR_TIMED_OUT'));
+
+    const res = await service.scrape(new ScraperInputDto({}));
+
+    expect(closeMock).toHaveBeenCalledTimes(1);
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).toBeDefined();
+  });
+
+  it('classifies a 403 response from the browser fallback as an error instead of empty', async () => {
+    const err403 = Object.assign(new Error('Request failed with status code 403'), {
+      response: { status: 403 },
+    });
+    getMock.mockRejectedValue(err403);
+
+    const closeMock = jest.fn().mockResolvedValue(undefined);
+    getPageMock.mockResolvedValue({
+      waitForSelector: jest.fn(),
+      content: jest.fn().mockResolvedValue('<html><body>Access Denied</body></html>'),
+      close: closeMock,
+    });
+    navigateMock.mockResolvedValue({ status: () => 403 });
+
+    const res = await service.scrape(new ScraperInputDto({}));
+
+    expect(closeMock).toHaveBeenCalledTimes(1);
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).not.toBe('empty');
   });
 
   it('honours searchTerm, location, and resultsWanted filters', async () => {
