@@ -26,6 +26,7 @@ import {
   XLIGHT_ITEM_SELECTOR,
   XLIGHT_LABEL_SELECTOR,
   XLIGHT_LINKEDIN_JOB_RE,
+  XLIGHT_META_SELECTOR,
   XLIGHT_ORIGIN,
   XLIGHT_TITLE_SELECTOR,
 } from './xlight.constants';
@@ -106,11 +107,20 @@ export class XlightService implements IScraper {
       const item = $(el);
       const title = this.normalize(item.find(XLIGHT_TITLE_SELECTOR).first().text());
       if (!title) return;
-      const labels = item
+      let labels = item
         .find(XLIGHT_LABEL_SELECTOR)
         .map((_j, label) => this.normalize($(label).text()))
         .get()
         .filter((text) => text && text !== '|');
+      if (labels.length === 0) {
+        const meta = this.normalize(item.find(XLIGHT_META_SELECTOR).first().text());
+        if (meta) {
+          labels = meta
+            .split(/\s*[·|]\s*/)
+            .map((part) => this.normalize(part))
+            .filter(Boolean);
+        }
+      }
       const applyHref = this.normalize(item.find(XLIGHT_APPLY_SELECTOR).first().attr('href') ?? '');
       rows.push({ title, labels, applyHref });
     });
