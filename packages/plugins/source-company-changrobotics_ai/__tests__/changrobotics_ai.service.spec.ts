@@ -123,11 +123,41 @@ describe('ChangroboticsAiService', () => {
   });
 
   it('deduplicates jobs with the same title and apply URL', async () => {
-    const duplicated = careersHtml.replace(/<li class="AccordionContainer/, '<li class="AccordionContainer');
-    // Same fixture already has unique titles; test that identical repeated items collapse.
     const repeated = `${careersHtml}\n${careersHtml}`;
     (service as any).fetchHtml = jest.fn().mockResolvedValue(repeated);
     const response = await service.scrape(new ScraperInputDto());
     expect(response.jobs).toHaveLength(2);
+  });
+
+  it('parses the Next.js SSR <details class="group/role"> cards', async () => {
+    const nextHtml = `
+      <html><body>
+        <details class="group/role">
+          <summary><div><h3>Project Engineer</h3><p>Remote</p></div></summary>
+          <div>
+            <p>Deliver automation projects. This is a remote role with 20-40% travel.</p>
+            <a href="https://forms.cloud.microsoft/r/wPu3EDXCvR?origin=lprLink" aria-label="Apply for Project Engineer">Apply</a>
+          </div>
+        </details>
+        <details class="group/role">
+          <summary><div><h3>Engineering Intern</h3></div></summary>
+          <div>
+            <p>Summer 2027 robotics internship.</p>
+            <a href="https://forms.cloud.microsoft/r/MANR3T3gmg" aria-label="Apply for Engineering Intern">Apply</a>
+          </div>
+        </details>
+      </body></html>
+    `;
+    (service as any).fetchHtml = jest.fn().mockResolvedValue(nextHtml);
+    const response = await service.scrape(new ScraperInputDto());
+    expect(response.jobs).toHaveLength(2);
+    expect(response.jobs[0].id).toBe('changrobotics_ai-project-engineer');
+    expect(response.jobs[0].isRemote).toBe(true);
+    expect(response.jobs[0].workFromHomeType).toBe('Remote');
+    expect(response.jobs[0].applyUrl).toBe(
+      'https://forms.cloud.microsoft/r/wPu3EDXCvR?origin=lprLink',
+    );
+    expect(response.jobs[0].description).toContain('Deliver automation projects.');
+    expect(response.jobs[1].jobType).toContain(JobType.INTERNSHIP);
   });
 });
