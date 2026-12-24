@@ -11,8 +11,11 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  BrowserPool,
   createHttpClient,
   describeUrlForLog,
+  getEffectiveCrawlPolicy,
+  getEffectiveProxies,
   htmlToPlainText,
   parseLocationText,
   pinUrlToHosts,
@@ -67,17 +70,98 @@ export class XgsEnergyService implements IScraper {
   }
 
   private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+    const timeoutSeconds = input.requestTimeout ?? XGSENERGY_DEFAULT_TIMEOUT_SECONDS;
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
-      requestTimeout: input.requestTimeout ?? XGSENERGY_DEFAULT_TIMEOUT_SECONDS,
+      requestTimeout: timeoutSeconds,
       // Spec 1689 — re-pin every redirect hop, not just the first URL
       allowedRedirectHosts: XGSENERGY_ALLOWED_HOSTS,
     });
 
     const careersUrl = this.careersUrl(input);
-    const res = await client.get<string>(careersUrl);
-    return this.parseItems(cheerio.load(String(res.data ?? '')), careersUrl);
+    let html: string;
+    try {
+      const res = await client.get<string>(careersUrl);
+      html = String(res.data ?? '');
+    } catch (error: unknown) {
+      if (!this.isHttp403(error)) {
+        throw error;
+      }
+      this.logger.warn(
+        `XGS Energy: HTTP 403 on direct GET of ${careersUrl}; falling back to BrowserPool`,
+      );
+      html = await this.fetchHtmlWithBrowser(careersUrl, input, timeoutSeconds * 1000);
+    }
+    return this.parseItems(cheerio.load(html), careersUrl);
+  }
+
+  private isHttp403(error: unknown): boolean {
+    if (!error || typeof error !== 'object') return false;
+    const err = error as { response?: { status?: unknown }; status?: unknown };
+    return err.response?.status === 403 || err.status === 403;
+  }
+
+  private async fetchHtmlWithBrowser(
+    url: string,
+    input: ScraperInputDto,
+    timeoutMs: number,
+  ): Promise<string> {
+    const policy = getEffectiveCrawlPolicy(url);
+    const proxies = getEffectiveProxies(input.proxies);
+    const rawProxy = policy.proxyRotation === 'off' ? undefined : proxies[0]?.trim();
+    const proxy = rawProxy && rawProxy !== 'localhost' ? rawProxy : undefined;
+    const page = await BrowserPool.getPage({
+      proxy,
+      stealth: true,
+      host: url,
+    });
+    try {
+      if (typeof page.route === 'function') {
+        await page.route('**/*', async (route) => {
+          const req = route.request();
+          if (
+            req.isNavigationRequest() &&
+            !pinUrlToHosts(req.url(), XGSENERGY_ALLOWED_HOSTS)
+          ) {
+            await route.abort('blockedbyclient');
+            return;
+          }
+          await route.continue();
+        });
+      }
+      const response = await BrowserPool.navigate(page, url, {
+        waitUntil: 'domcontentloaded',
+        timeout: timeoutMs,
+      });
+      if (typeof page.url === 'function') {
+        const finalUrl = page.url();
+        if (finalUrl && !pinUrlToHosts(finalUrl, XGSENERGY_ALLOWED_HOSTS)) {
+          throw new Error(
+            `Refused off-domain redirect on browser fallback to host \`${describeUrlForLog(finalUrl)}\``,
+          );
+        }
+      }
+      const status = response?.status?.();
+      if (status && status >= 400) {
+        throw Object.assign(new Error(`HTTP ${status} on browser fallback for ${url}`), {
+          response: { status },
+        });
+      }
+      await page
+        .waitForSelector(XGSENERGY_ITEM_SELECTOR, {
+          timeout: Math.min(timeoutMs, 10_000),
+        })
+        .catch(() => undefined);
+      return await page.content();
+    } finally {
+      const context = typeof page.context === 'function' ? page.context() : null;
+      if (context && typeof context.close === 'function') {
+        await context.close().catch(() => undefined);
+      } else {
+        await page.close().catch(() => undefined);
+      }
+    }
   }
 
   /**

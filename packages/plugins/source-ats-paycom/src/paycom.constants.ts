@@ -75,15 +75,32 @@
 /** Canonical board origin (the public, clientkey-addressed careers host). */
 export const PAYCOM_BOARD_ORIGIN = 'https://www.paycomonline.net';
 
+/**
+ * Known regional board origins to probe when a caller supplies only a bare
+ * `clientkey` (`companySlug`) and the default `www.paycomonline.net` host
+ * returns no `sessionJWT` (e.g. a tenant hosted on `us-west`).
+ */
+export const PAYCOM_FALLBACK_BOARD_ORIGINS: readonly string[] = [
+  'https://phx.us-west.paycomonline.net',
+];
+
 /** Root board domain — used to recognise board URLs passed via `companyUrl`. */
 export const PAYCOM_ROOT_DOMAIN = 'paycomonline.net';
 
 /** Alternate board domain some legacy tenants are served from. */
 export const PAYCOM_ALT_DOMAINS = ['paycomonline.com'];
 
-/** Origin of the applicant-tracking JSON API the React board calls. */
+/** Default origin of the applicant-tracking JSON API (`us-cent` region). */
 export const PAYCOM_API_ORIGIN =
   'https://portal-applicant-tracking.us-cent.paycomonline.net';
+
+/** Matches the regional API origin embedded in the board HTML (e.g. sprawl.json). */
+export const PAYCOM_API_ORIGIN_REGEX =
+  /https:\/\/portal-applicant-tracking\.[a-z0-9-]+\.paycomonline\.net/i;
+
+/** Extracts a regional shard (e.g. `us-west`) from a Paycom board hostname. */
+export const PAYCOM_BOARD_REGION_REGEX =
+  /\.([a-z]{2}-[a-z0-9-]+)\.paycomonline\.(?:net|com)$/i;
 
 /** Job-posting-previews search endpoint (POST {skip,take,filtersForQuery}). */
 export const PAYCOM_API_SEARCH_PATH = '/api/ats/job-posting-previews/search';
@@ -98,13 +115,20 @@ export const PAYCOM_API_COMPANY_NAME_PATH = '/api/ats/company-name';
  * Build the clientkey-addressed board page URL. The board page boots the
  * `sessionJWT` the API calls require.
  */
-export function paycomBoardUrl(clientkey: string): string {
-  return `${PAYCOM_BOARD_ORIGIN}/v4/ats/web.php/portal/${encodeURIComponent(clientkey)}/career-page`;
+export function paycomBoardUrl(
+  clientkey: string,
+  origin: string = PAYCOM_BOARD_ORIGIN,
+): string {
+  return `${origin}/v4/ats/web.php/portal/${encodeURIComponent(clientkey)}/career-page`;
 }
 
 /** Build a public per-job detail / apply URL for a role. */
-export function paycomJobUrl(clientkey: string, jobId: string): string {
-  return `${PAYCOM_BOARD_ORIGIN}/v4/ats/web.php/portal/${encodeURIComponent(clientkey)}/jobs/${encodeURIComponent(jobId)}`;
+export function paycomJobUrl(
+  clientkey: string,
+  jobId: string,
+  origin: string = PAYCOM_BOARD_ORIGIN,
+): string {
+  return `${origin}/v4/ats/web.php/portal/${encodeURIComponent(clientkey)}/jobs/${encodeURIComponent(jobId)}`;
 }
 
 /**
