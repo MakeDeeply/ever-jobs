@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-12-23 — `source-ats-workday` empty `jobReqId` fallback fix
+
+**Change:** Fixed `WorkdayService` `atsId`/`id` resolution so an empty or whitespace-only `info.jobReqId` no longer short-circuits the `??` fallback chain and produces a truncated `wd-<company>-` ID. Both `info?.jobReqId` and `externalPath` are now trimmed and coerced to `null` when empty before falling through to `jobIdMatch?.[1]`, `workdayListingRequisitionId(listing)`, `externalPath`, and finally the title slug.
+
+**Files:** `packages/plugins/source-ats-workday/src/workday.service.ts`, `packages/plugins/source-ats-workday/__tests__/workday.service.spec.ts`, `docs/log.md`.
+
 ## 2026-12-22 — Spec 5151 (Phase 2) — `source-company-labs_actor` dual-format hiring chunk support
 
 **Change:** Updated `source-company-labs_actor` to support both the live split-map hiring chunk (`JSON.parse` `{ [id]: { slug, title } }` metadata map + roles array without inline `title`, verified live with 6 named roles excluding `"general"`) and the legacy inline-title chunk shape. Added per-role `/hiring/<slug>` URL resolution (falling back to `careersUrl`), chunk-detected `#apply` form vs legacy per-team `mailto:` `applyUrl`, `·`-qualifier stripping on `type` as well as `location`, `requirementsHeading` and optional `niceToHave` description sections, and `fetch_error` diagnostics when the shell/main bundle/hiring chunk cannot be located or parsed.
