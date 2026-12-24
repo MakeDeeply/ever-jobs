@@ -124,6 +124,7 @@ export class ChangroboticsAiService implements IScraper {
         descriptionHtml,
         applyUrl,
         locationText: contentText,
+        jobTypeText: subtitle || null,
       });
     });
 
@@ -181,7 +182,10 @@ export class ChangroboticsAiService implements IScraper {
       : null;
     const location = this.parseLocation(card.locationText);
     const { isRemote, workFromHomeType } = this.parseWorkplace(card.locationText);
-    const jobTypes = this.buildJobTypes(card.locationText, card.title);
+    const jobTypes = this.buildJobTypes(
+      card.jobTypeText !== undefined ? card.jobTypeText : card.locationText,
+      card.title,
+    );
     const employmentType = this.buildEmploymentType(jobTypes);
 
     const id = `changrobotics_ai-${this.slugify(card.title)}`;

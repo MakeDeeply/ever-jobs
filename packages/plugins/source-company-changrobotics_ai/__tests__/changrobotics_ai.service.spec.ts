@@ -146,11 +146,18 @@ describe('ChangroboticsAiService', () => {
             <a href="https://forms.cloud.microsoft/r/MANR3T3gmg" aria-label="Apply for Engineering Intern">Apply</a>
           </div>
         </details>
+        <details class="group/role">
+          <summary><div><h3>Safety Manager</h3><p>On-Site</p></div></summary>
+          <div>
+            <p>On-site safety leadership. Travel benefits include lodging and per diem.</p>
+            <a href="https://forms.cloud.microsoft/r/t9Lr6URYqR?origin=lprLink" aria-label="Apply for Safety Manager">Apply</a>
+          </div>
+        </details>
       </body></html>
     `;
     (service as any).fetchHtml = jest.fn().mockResolvedValue(nextHtml);
     const response = await service.scrape(new ScraperInputDto());
-    expect(response.jobs).toHaveLength(2);
+    expect(response.jobs).toHaveLength(3);
     expect(response.jobs[0].id).toBe('changrobotics_ai-project-engineer');
     expect(response.jobs[0].isRemote).toBe(true);
     expect(response.jobs[0].workFromHomeType).toBe('Remote');
@@ -159,5 +166,8 @@ describe('ChangroboticsAiService', () => {
     );
     expect(response.jobs[0].description).toContain('Deliver automation projects.');
     expect(response.jobs[1].jobType).toContain(JobType.INTERNSHIP);
+    expect(response.jobs[2].jobType).toEqual([JobType.FULL_TIME]);
+    expect(response.jobs[2].employmentType).toBe('Full time');
+    expect(response.jobs[2].workFromHomeType).toBe('On Site');
   });
 });
