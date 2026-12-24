@@ -7,11 +7,15 @@ const careersHtml = readFileSync(join(__dirname, 'fixtures', 'careers.html'), 'u
 const getMock = jest.fn();
 const getPageMock = jest.fn();
 const navigateMock = jest.fn();
+const getEffectiveCrawlPolicyMock = jest.fn();
+const getEffectiveProxiesMock = jest.fn();
 jest.mock('@ever-jobs/common', () => {
   const actual = jest.requireActual('@ever-jobs/common');
   return {
     ...actual,
     createHttpClient: jest.fn(() => ({ get: getMock })),
+    getEffectiveCrawlPolicy: (...args: unknown[]) => getEffectiveCrawlPolicyMock(...args),
+    getEffectiveProxies: (...args: unknown[]) => getEffectiveProxiesMock(...args),
     BrowserPool: {
       ...actual.BrowserPool,
       getPage: (...args: unknown[]) => getPageMock(...args),
@@ -35,6 +39,10 @@ describe('XgsEnergyService', () => {
     getMock.mockReset();
     getPageMock.mockReset();
     navigateMock.mockReset();
+    getEffectiveCrawlPolicyMock.mockReset();
+    getEffectiveCrawlPolicyMock.mockReturnValue({ proxyRotation: 'per-host' });
+    getEffectiveProxiesMock.mockReset();
+    getEffectiveProxiesMock.mockImplementation((explicit?: string[]) => explicit ?? []);
     service = new XgsEnergyService();
   });
 
@@ -126,34 +134,94 @@ describe('XgsEnergyService', () => {
     expect(getPageMock).not.toHaveBeenCalled();
   });
 
-  it('falls back to BrowserPool on HTTP 403 and parses the rendered page', async () => {
+  it('falls back to BrowserPool on HTTP 403, closes the browser context, and parses the rendered page', async () => {
     const err403 = Object.assign(new Error('Request failed with status code 403'), {
       response: { status: 403 },
     });
     getMock.mockRejectedValue(err403);
+    getEffectiveCrawlPolicyMock.mockReturnValue({ proxyRotation: 'per-host' });
+    getEffectiveProxiesMock.mockReturnValue(['http://operator-proxy:8080']);
 
-    const closeMock = jest.fn().mockResolvedValue(undefined);
+    const contextCloseMock = jest.fn().mockResolvedValue(undefined);
+    const pageCloseMock = jest.fn().mockResolvedValue(undefined);
+    const routeMock = jest.fn().mockResolvedValue(undefined);
     const waitForSelectorMock = jest.fn().mockResolvedValue(undefined);
     const contentMock = jest.fn().mockResolvedValue(careersHtml);
     const fakePage = {
+      route: routeMock,
+      url: () => 'https://www.xgsenergy.com/careers/',
+      context: () => ({ close: contextCloseMock }),
       waitForSelector: waitForSelectorMock,
       content: contentMock,
-      close: closeMock,
+      close: pageCloseMock,
     };
     getPageMock.mockResolvedValue(fakePage);
     navigateMock.mockResolvedValue(undefined);
 
     const res = await service.scrape(new ScraperInputDto({ resultsWanted: 9999 }));
 
-    expect(getPageMock).toHaveBeenCalledTimes(1);
+    expect(getPageMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proxy: 'http://operator-proxy:8080',
+        stealth: true,
+        host: 'https://www.xgsenergy.com/careers/',
+      }),
+    );
+    expect(routeMock).toHaveBeenCalledWith('**/*', expect.any(Function));
+    // Verify the route handler aborts off-domain navigation redirects and allows on-domain ones.
+    const routeHandler = routeMock.mock.calls[0][1] as (route: any) => Promise<void>;
+    const abortEvil = jest.fn().mockResolvedValue(undefined);
+    const continueEvil = jest.fn().mockResolvedValue(undefined);
+    await routeHandler({
+      request: () => ({ isNavigationRequest: () => true, url: () => 'https://evil.example/steal' }),
+      abort: abortEvil,
+      continue: continueEvil,
+    });
+    expect(abortEvil).toHaveBeenCalledWith('blockedbyclient');
+    expect(continueEvil).not.toHaveBeenCalled();
+
+    const abortOk = jest.fn().mockResolvedValue(undefined);
+    const continueOk = jest.fn().mockResolvedValue(undefined);
+    await routeHandler({
+      request: () => ({ isNavigationRequest: () => true, url: () => 'https://xgsenergy.com/careers/' }),
+      abort: abortOk,
+      continue: continueOk,
+    });
+    expect(abortOk).not.toHaveBeenCalled();
+    expect(continueOk).toHaveBeenCalledTimes(1);
+
     expect(navigateMock).toHaveBeenCalledWith(
       fakePage,
       'https://www.xgsenergy.com/careers/',
       expect.objectContaining({ waitUntil: 'domcontentloaded' }),
     );
-    expect(closeMock).toHaveBeenCalledTimes(1);
+    expect(contextCloseMock).toHaveBeenCalledTimes(1);
     expect(res.jobs).toHaveLength(7);
     expect(res.diagnostics).toBeUndefined();
+  });
+
+  it('refuses off-domain final URL after browser fallback navigation', async () => {
+    const err403 = Object.assign(new Error('Request failed with status code 403'), {
+      response: { status: 403 },
+    });
+    getMock.mockRejectedValue(err403);
+
+    const contextCloseMock = jest.fn().mockResolvedValue(undefined);
+    getPageMock.mockResolvedValue({
+      url: () => 'https://evil.example/careers/',
+      context: () => ({ close: contextCloseMock }),
+      waitForSelector: jest.fn(),
+      content: jest.fn().mockResolvedValue(careersHtml),
+      close: jest.fn(),
+    });
+    navigateMock.mockResolvedValue({ status: () => 200 });
+
+    const res = await service.scrape(new ScraperInputDto({}));
+
+    expect(contextCloseMock).toHaveBeenCalledTimes(1);
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).toBeDefined();
+    expect(res.diagnostics?.reason).not.toBe('empty');
   });
 
   it('closes the browser page and returns a diagnostic if the 403 browser fallback fails', async () => {

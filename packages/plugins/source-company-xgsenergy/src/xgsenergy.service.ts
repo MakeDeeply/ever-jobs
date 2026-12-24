@@ -14,6 +14,8 @@ import {
   BrowserPool,
   createHttpClient,
   describeUrlForLog,
+  getEffectiveCrawlPolicy,
+  getEffectiveProxies,
   htmlToPlainText,
   parseLocationText,
   pinUrlToHosts,
@@ -105,15 +107,40 @@ export class XgsEnergyService implements IScraper {
     input: ScraperInputDto,
     timeoutMs: number,
   ): Promise<string> {
+    const policy = getEffectiveCrawlPolicy(url);
+    const proxies = getEffectiveProxies(input.proxies);
+    const proxy = policy.proxyRotation === 'off' ? undefined : proxies[0];
     const page = await BrowserPool.getPage({
-      proxy: input.proxies?.[0],
+      proxy,
       stealth: true,
+      host: url,
     });
     try {
+      if (typeof page.route === 'function') {
+        await page.route('**/*', async (route) => {
+          const req = route.request();
+          if (
+            req.isNavigationRequest() &&
+            !pinUrlToHosts(req.url(), XGSENERGY_ALLOWED_HOSTS)
+          ) {
+            await route.abort('blockedbyclient');
+            return;
+          }
+          await route.continue();
+        });
+      }
       const response = await BrowserPool.navigate(page, url, {
         waitUntil: 'domcontentloaded',
         timeout: timeoutMs,
       });
+      if (typeof page.url === 'function') {
+        const finalUrl = page.url();
+        if (finalUrl && !pinUrlToHosts(finalUrl, XGSENERGY_ALLOWED_HOSTS)) {
+          throw new Error(
+            `Refused off-domain redirect on browser fallback to host \`${describeUrlForLog(finalUrl)}\``,
+          );
+        }
+      }
       const status = response?.status?.();
       if (status && status >= 400) {
         throw Object.assign(new Error(`HTTP ${status} on browser fallback for ${url}`), {
@@ -127,7 +154,12 @@ export class XgsEnergyService implements IScraper {
         .catch(() => undefined);
       return await page.content();
     } finally {
-      await page.close().catch(() => undefined);
+      const context = typeof page.context === 'function' ? page.context() : null;
+      if (context && typeof context.close === 'function') {
+        await context.close().catch(() => undefined);
+      } else {
+        await page.close().catch(() => undefined);
+      }
     }
   }
 
