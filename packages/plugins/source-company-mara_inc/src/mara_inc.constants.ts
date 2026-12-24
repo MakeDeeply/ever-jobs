@@ -17,11 +17,11 @@ export const MARA_INC_COMPANY_NAME = 'Mara Defense';
 export const MARA_INC_ORIGIN = 'https://mara.inc';
 export const MARA_INC_CAREERS_URL = `${MARA_INC_ORIGIN}/career`;
 
-/** Webflow card selectors (stable, human-authored class names). */
-export const MARA_INC_CARD_SELECTOR = '.mr-job-content-box';
-export const MARA_INC_TITLE_SELECTOR = '.mr-h4';
-export const MARA_INC_HIGHLIGHT_SELECTOR = '.label-transparant';
-export const MARA_INC_LABEL_SELECTOR = '.label-location';
+/** Webflow card selectors — current `.mx-role` layout and legacy `.mr-job-content-box` layout. */
+export const MARA_INC_CARD_SELECTOR = '.mx-role, .mr-job-content-box';
+export const MARA_INC_TITLE_SELECTOR = 'h3, .mr-h4';
+export const MARA_INC_HIGHLIGHT_SELECTOR = 'p:not(.w-dyn-bind-empty), .label-transparant';
+export const MARA_INC_LABEL_SELECTOR = '.mx-role-meta > div, .label-location';
 export const MARA_INC_APPLY_SELECTOR = 'a[href*="linkedin.com/jobs"]';
 
 export const MARA_INC_DEFAULT_RESULTS = 50;
