@@ -88,9 +88,9 @@ describe("RipplingService pagination", () => {
         .map((call) => call[0])
         .filter((url) => url.includes("jobs?page=")),
     ).toEqual([
-      "https://ats.rippling.com/boom-supersonic/jobs?page=0&jobBoardSlug=boom-supersonic",
-      "https://ats.rippling.com/boom-supersonic/jobs?page=1&jobBoardSlug=boom-supersonic",
-      "https://ats.rippling.com/boom-supersonic/jobs?page=2&jobBoardSlug=boom-supersonic",
+      "https://api.rippling.com/platform/api/ats/v2/board/boom-supersonic/jobs?page=0&pageSize=100",
+      "https://api.rippling.com/platform/api/ats/v2/board/boom-supersonic/jobs?page=1&pageSize=100",
+      "https://api.rippling.com/platform/api/ats/v2/board/boom-supersonic/jobs?page=2&pageSize=100",
     ]);
   });
 
@@ -136,7 +136,7 @@ describe("RipplingService pagination", () => {
       applyUrl: "https://ats.rippling.com/boom-supersonic/jobs/detail/apply",
     });
     expect(mockGet.mock.calls[1][0]).toBe(
-      `https://ats.rippling.com/api/v2/board/boom-supersonic/jobs/${uuid("detail")}`,
+      `https://api.rippling.com/platform/api/ats/v2/board/boom-supersonic/jobs/${uuid("detail")}`,
     );
   });
 
@@ -166,7 +166,176 @@ describe("RipplingService pagination", () => {
       description: "Description for Authoritative Role",
     });
     expect(mockGet.mock.calls[1][0]).toBe(
-      `https://ats.rippling.com/api/v2/board/boom-supersonic/jobs/${uuid("authoritative")}`,
+      `https://api.rippling.com/platform/api/ats/v2/board/boom-supersonic/jobs/${uuid("authoritative")}`,
+    );
+  });
+
+  it("paginates v2 JSON API responses and stops at totalPages", async () => {
+    mockGet
+      .mockResolvedValueOnce({
+        data: {
+          items: [job("j1"), job("j2")],
+          page: 0,
+          pageSize: 100,
+          totalItems: 3,
+          totalPages: 2,
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          items: [job("j3")],
+          page: 1,
+          pageSize: 100,
+          totalItems: 3,
+          totalPages: 2,
+        },
+      })
+      .mockResolvedValue({ data: {} });
+
+    const result = await new RipplingService().scrape({
+      companySlug: "vulcanforms",
+      resultsWanted: 9999,
+    } as ScraperInputDto);
+
+    expect(result.jobs.map((item) => item.atsId)).toEqual([
+      uuid("j1"),
+      uuid("j2"),
+      uuid("j3"),
+    ]);
+    expect(result.diagnostics).toBeUndefined();
+    const listCalls = mockGet.mock.calls
+      .map((call) => call[0])
+      .filter((url) => url.includes("jobs?page="));
+    expect(listCalls).toEqual([
+      "https://api.rippling.com/platform/api/ats/v2/board/vulcanforms/jobs?page=0&pageSize=100",
+      "https://api.rippling.com/platform/api/ats/v2/board/vulcanforms/jobs?page=1&pageSize=100",
+    ]);
+  });
+
+  it("short-circuits remaining detail requests after consistent HTTP 404s and reports partial diagnostics", async () => {
+    const listed = Array.from({ length: 12 }, (_, idx) => {
+      const item = job(`nf-${idx}`, `Role ${idx}`);
+      delete item.description;
+      return item;
+    });
+    const err404 = Object.assign(
+      new Error("Request failed with status code 404"),
+      { response: { status: 404 } },
+    );
+    mockGet
+      .mockResolvedValueOnce({
+        data: { items: listed, page: 0, pageSize: 100, totalPages: 1 },
+      })
+      .mockRejectedValue(err404);
+
+    const result = await new RipplingService().scrape({
+      companySlug: "vulcanforms",
+      resultsWanted: 9999,
+    } as ScraperInputDto);
+
+    expect(result.jobs).toHaveLength(12);
+    const detailCalls = mockGet.mock.calls
+      .map((call) => call[0])
+      .filter((url) => !url.includes("jobs?page="));
+    expect(detailCalls).toHaveLength(5);
+    expect(result.diagnostics).toBeDefined();
+    expect(result.diagnostics?.reason).toBe("partial");
+    expect(result.diagnostics?.detail).toContain("5 failed with HTTP 404");
+    expect(result.diagnostics?.detail).toContain("7 skipped");
+  });
+
+  it("reports partial diagnostics when some detail requests fail with non-404 errors", async () => {
+    const first = job("d-ok", "OK Role");
+    const second = job("d-err", "Err Role");
+    delete first.description;
+    delete second.description;
+
+    mockGet
+      .mockResolvedValueOnce({
+        data: { items: [first, second], page: 0, pageSize: 100, totalPages: 1 },
+      })
+      .mockResolvedValueOnce({
+        data: { description: { role: "<p>Full description</p>" } },
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Request failed with status code 500"), {
+          response: { status: 500 },
+        }),
+      );
+
+    const result = await new RipplingService().scrape({
+      companySlug: "vulcanforms",
+      resultsWanted: 9999,
+      descriptionFormat: DescriptionFormat.PLAIN,
+    } as ScraperInputDto);
+
+    expect(result.jobs).toHaveLength(2);
+    expect(result.jobs[0].description).toBe("Full description");
+    expect(result.jobs[1].description).toBeNull();
+    expect(result.diagnostics?.reason).toBe("partial");
+    expect(result.diagnostics?.detail).toContain("1/2 detail requests failed");
+  });
+
+  it("reports partial diagnostics when a later listing page fails", async () => {
+    mockGet
+      .mockResolvedValueOnce({
+        data: {
+          items: [job("p0")],
+          page: 0,
+          pageSize: 100,
+          totalPages: 2,
+        },
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Request failed with status code 403"), {
+          response: { status: 403 },
+        }),
+      )
+      .mockResolvedValue({ data: {} });
+
+    const result = await new RipplingService().scrape({
+      companySlug: "pdwcareers",
+      resultsWanted: 9999,
+    } as ScraperInputDto);
+
+    expect(result.jobs).toHaveLength(1);
+    expect(result.diagnostics?.reason).toBe("partial");
+    expect(result.diagnostics?.detail).toContain("listing stopped on page 1");
+  });
+
+  it("reports diagnostics when a v2 listing response lacks an items array", async () => {
+    mockGet.mockResolvedValueOnce({
+      data: { error: "unexpected payload" },
+    });
+
+    const result = await new RipplingService().scrape({
+      companySlug: "vulcanforms",
+      resultsWanted: 9999,
+    } as ScraperInputDto);
+
+    expect(result.jobs).toEqual([]);
+    expect(result.diagnostics).toBeDefined();
+    expect(result.diagnostics?.detail).toContain("missing items array");
+  });
+
+  it("reports partial diagnostics when a detail response is unreadable", async () => {
+    const listed = job("bad-detail", "Unreadable Detail Role");
+    delete listed.description;
+    mockGet
+      .mockResolvedValueOnce({
+        data: { items: [listed], page: 0, pageSize: 100, totalPages: 1 },
+      })
+      .mockResolvedValueOnce({ data: "<html>error</html>" });
+
+    const result = await new RipplingService().scrape({
+      companySlug: "vulcanforms",
+      resultsWanted: 9999,
+    } as ScraperInputDto);
+
+    expect(result.jobs).toHaveLength(1);
+    expect(result.diagnostics?.reason).toBe("partial");
+    expect(result.diagnostics?.detail).toContain(
+      "Unreadable Rippling detail payload",
     );
   });
 
