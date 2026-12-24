@@ -110,6 +110,38 @@ describe('CommaAiService', () => {
     expect(res.diagnostics?.reason).toBe('empty');
   });
 
+  it('follows SvelteKit node stub re-exports into /_app/immutable/chunks/', async () => {
+    const html =
+      '<script>import("/_app/immutable/nodes/0.Layout1.js");' +
+      'import("/_app/immutable/nodes/5.Stub1.js");</script>';
+    const layoutJs =
+      'import{a}from"../chunks/a.js";import{b}from"../chunks/b.js";' +
+      'import{c}from"../chunks/c.js";import{d}from"../chunks/d.js";' +
+      'import{e}from"../chunks/e.js";import{f}from"../chunks/f.js";' +
+      'import{g}from"../chunks/g.js";import{h}from"../chunks/../../evil.js";';
+    const stubJs = 'import{P as m}from"../chunks/5.BHu14H7o.js";export{m as component};';
+    const getMock = jest.fn((url: string) => {
+      if (url === 'https://comma.ai/jobs') return Promise.resolve({ data: html });
+      if (url === 'https://comma.ai/_app/immutable/nodes/0.Layout1.js') {
+        return Promise.resolve({ data: layoutJs });
+      }
+      if (url === 'https://comma.ai/_app/immutable/nodes/5.Stub1.js') {
+        return Promise.resolve({ data: stubJs });
+      }
+      if (url === 'https://comma.ai/_app/immutable/chunks/5.BHu14H7o.js') {
+        return Promise.resolve({ data: CHUNK_JS });
+      }
+      return Promise.resolve({ data: 'const x = 1;' });
+    });
+    createHttpClient.mockReturnValue({ get: getMock, setHeaders: jest.fn() });
+
+    const res = await service.scrape(input);
+    expect(res.jobs).toHaveLength(10);
+    const urls = getMock.mock.calls.map((c) => c[0] as string);
+    expect(urls).toContain('https://comma.ai/_app/immutable/chunks/5.BHu14H7o.js');
+    expect(urls.some((u) => u.includes('evil'))).toBe(false);
+  });
+
   describe('URL pinning (Spec 1689)', () => {
     it('fetches an on-domain companyUrl, upgrading http to https', async () => {
       const getMock = mockClient();

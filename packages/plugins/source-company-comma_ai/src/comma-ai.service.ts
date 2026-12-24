@@ -20,6 +20,7 @@ import {
   COMMA_AI_CAREERS_URL,
   COMMA_AI_COMPANY_NAME,
   COMMA_AI_DEFAULT_TIMEOUT_SECONDS,
+  COMMA_AI_IMPORTED_CHUNK_RE,
   COMMA_AI_JOBS_ARRAY_RE,
   COMMA_AI_MAX_CHUNKS,
   COMMA_AI_NODE_CHUNK_RE,
@@ -69,7 +70,12 @@ export class CommaAiService implements IScraper {
 
     const careersUrl = this.careersUrl(input);
     const shellRes = await client.get<string>(careersUrl);
-    for (const chunkPath of this.chunkPaths(String(shellRes.data ?? ''))) {
+    const nodePaths = this.chunkPaths(String(shellRes.data ?? ''));
+    const seen = new Set<string>(nodePaths);
+    const priorityFollowUps: string[] = [];
+    const otherFollowUps: string[] = [];
+
+    for (const chunkPath of nodePaths) {
       const chunkUrl = this.chunkUrl(chunkPath);
       if (!chunkUrl) {
         // JSON-escaped: the path is page text and may carry line breaks
@@ -78,10 +84,29 @@ export class CommaAiService implements IScraper {
       }
       const chunkRes = await client.get<string>(chunkUrl).catch(() => null);
       const src = String(chunkRes?.data ?? '');
-      if (!COMMA_AI_QUALIFICATIONS_RE.test(src)) continue;
-      const jobs = this.parseJobsArray(src)
-        .map((entry) => this.toJobPost(entry, careersUrl))
-        .filter((job): job is JobPostDto => job !== null);
+      const jobs = this.extractJobsFromChunk(src, careersUrl);
+      if (jobs.length) return jobs;
+
+      const nodePrefix = this.nodePrefix(chunkPath);
+      for (const importedPath of this.importedChunkPaths(src)) {
+        if (seen.has(importedPath)) continue;
+        seen.add(importedPath);
+        const filename = importedPath.slice('/_app/immutable/chunks/'.length);
+        if (nodePrefix && filename.startsWith(`${nodePrefix}.`)) {
+          priorityFollowUps.push(importedPath);
+        } else {
+          otherFollowUps.push(importedPath);
+        }
+      }
+    }
+
+    const followUps = [...priorityFollowUps, ...otherFollowUps].slice(0, COMMA_AI_MAX_CHUNKS);
+    for (const chunkPath of followUps) {
+      const chunkUrl = this.chunkUrl(chunkPath);
+      if (!chunkUrl) continue;
+      const chunkRes = await client.get<string>(chunkUrl).catch(() => null);
+      const src = String(chunkRes?.data ?? '');
+      const jobs = this.extractJobsFromChunk(src, careersUrl);
       if (jobs.length) return jobs;
     }
     return [];
@@ -135,6 +160,29 @@ export class CommaAiService implements IScraper {
     for (const m of html.matchAll(COMMA_AI_NODE_CHUNK_RE)) {
       if (!paths.includes(m[1])) paths.push(m[1]);
       if (paths.length >= COMMA_AI_MAX_CHUNKS) break;
+    }
+    return paths;
+  }
+
+  private extractJobsFromChunk(src: string, careersUrl: string): JobPostDto[] {
+    if (!COMMA_AI_QUALIFICATIONS_RE.test(src)) return [];
+    return this.parseJobsArray(src)
+      .map((entry) => this.toJobPost(entry, careersUrl))
+      .filter((job): job is JobPostDto => job !== null);
+  }
+
+  /** Extract the SvelteKit node id prefix (e.g. `5` from `/_app/immutable/nodes/5.ABC.js`). */
+  private nodePrefix(chunkPath: string): string | null {
+    const m = /^\/_app\/immutable\/nodes\/([^/.]+)\./.exec(chunkPath);
+    return m ? m[1] : null;
+  }
+
+  /** Sibling `/_app/immutable/chunks/*.js` paths re-exported by a node stub. */
+  private importedChunkPaths(nodeSrc: string): string[] {
+    const paths: string[] = [];
+    for (const m of nodeSrc.matchAll(COMMA_AI_IMPORTED_CHUNK_RE)) {
+      const path = `/_app/immutable/chunks/${m[1]}`;
+      if (!paths.includes(path)) paths.push(path);
     }
     return paths;
   }
