@@ -96,12 +96,14 @@ export class IperionxService implements IScraper {
       if (!slug || seen.has(slug)) return;
       seen.add(slug);
 
-      const card = $(el).closest('.pr-10.py-10');
-      const rawTitle = this.normalize(card.find('h3').first().text());
+      const card = $(el).closest('.ix-accordion__item, .pr-10.py-10');
+      const rawTitle = this.normalize(
+        card.find('.ix-accordion__title, h3').first().text(),
+      );
       if (!rawTitle) return;
       const { title, location } = this.splitTitleLocation(rawTitle);
 
-      const blurb = card.find('.subheading').first();
+      const blurb = card.find('.ix-accordion__description, .subheading').first();
       const description = blurb.length
         ? markdownConverter(blurb.html() ?? null)
         : null;
@@ -146,15 +148,19 @@ export class IperionxService implements IScraper {
   }
 
   /**
-   * Split a displayed title like `Production Supervisor - Night - Virginia`
-   * into `{ title: 'Production Supervisor - Night', location: 'Virginia' }`.
-   * The site tags every role with a trailing " - {location}"; when no such
-   * suffix is present the whole string is the title and location is null.
+   * Split a displayed title like `Process Engineer | Virginia` or
+   * `Production Supervisor - Night - Virginia` into `{ title, location }`.
    */
   private splitTitleLocation(rawTitle: string): {
     title: string;
     location: string | null;
   } {
+    const pipeParts = rawTitle.split(/\s+\|\s+/);
+    if (pipeParts.length >= 2) {
+      const location = pipeParts[pipeParts.length - 1].trim() || null;
+      const title = pipeParts.slice(0, -1).join(' | ').trim();
+      return { title: title || rawTitle, location };
+    }
     const parts = rawTitle.split(/\s+-\s+/);
     if (parts.length < 2) return { title: rawTitle, location: null };
     const location = parts[parts.length - 1].trim() || null;
