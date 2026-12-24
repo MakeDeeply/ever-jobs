@@ -109,7 +109,8 @@ export class XgsEnergyService implements IScraper {
   ): Promise<string> {
     const policy = getEffectiveCrawlPolicy(url);
     const proxies = getEffectiveProxies(input.proxies);
-    const proxy = policy.proxyRotation === 'off' ? undefined : proxies[0];
+    const rawProxy = policy.proxyRotation === 'off' ? undefined : proxies[0]?.trim();
+    const proxy = rawProxy && rawProxy !== 'localhost' ? rawProxy : undefined;
     const page = await BrowserPool.getPage({
       proxy,
       stealth: true,

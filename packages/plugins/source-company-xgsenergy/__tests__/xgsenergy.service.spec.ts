@@ -224,6 +224,35 @@ describe('XgsEnergyService', () => {
     expect(res.diagnostics?.reason).not.toBe('empty');
   });
 
+  it('treats a localhost proxy entry as direct connection in browser fallback', async () => {
+    const err403 = Object.assign(new Error('Request failed with status code 403'), {
+      response: { status: 403 },
+    });
+    getMock.mockRejectedValue(err403);
+    getEffectiveProxiesMock.mockReturnValue(['localhost']);
+
+    const contextCloseMock = jest.fn().mockResolvedValue(undefined);
+    getPageMock.mockResolvedValue({
+      url: () => 'https://www.xgsenergy.com/careers/',
+      context: () => ({ close: contextCloseMock }),
+      waitForSelector: jest.fn().mockResolvedValue(undefined),
+      content: jest.fn().mockResolvedValue(careersHtml),
+      close: jest.fn(),
+    });
+    navigateMock.mockResolvedValue({ status: () => 200 });
+
+    const res = await service.scrape(new ScraperInputDto({}));
+
+    expect(getPageMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proxy: undefined,
+        stealth: true,
+        host: 'https://www.xgsenergy.com/careers/',
+      }),
+    );
+    expect(res.jobs).toHaveLength(7);
+  });
+
   it('closes the browser page and returns a diagnostic if the 403 browser fallback fails', async () => {
     const err403 = Object.assign(new Error('Request failed with status code 403'), {
       response: { status: 403 },
