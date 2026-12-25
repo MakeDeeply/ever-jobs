@@ -113,7 +113,11 @@ export class ClearCompanyService implements IScraper {
             const jobs = await this.fetchJobs(client, slug);
             this.collect(jobs, slug, companyName, input.descriptionFormat, seen, jobPosts);
           } catch (err: any) {
-            throw siteErr ?? err;
+            const fallbackStatus = err?.response?.status;
+            if (fallbackStatus === 400 || fallbackStatus === 404) {
+              throw siteErr ?? err;
+            }
+            throw err;
           }
         }
       } else {
