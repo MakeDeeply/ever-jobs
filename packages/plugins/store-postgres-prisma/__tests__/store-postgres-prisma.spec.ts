@@ -964,6 +964,17 @@ describe('PostgresPrismaJobStore — description overwrite protection (Spec 5177
     const fake = makeFakePrismaClient();
     const store = new PostgresPrismaJobStore({ client: fake });
 
+    const descProv = {
+      value: 'Existing description',
+      _source: 'workday',
+      _sourceId: 'w-1',
+      _observedAt: '2026-01-01T00:00:00.000Z',
+    };
+    (fake.canonicalJob.findUnique as jest.Mock).mockResolvedValueOnce({
+      canonicalJobId: 'pg-1',
+      fields: { description: descProv },
+    });
+
     await store.upsert({
       canonicalJobId: 'pg-1',
       title: 'Engineer',
@@ -978,6 +989,7 @@ describe('PostgresPrismaJobStore — description overwrite protection (Spec 5177
     const call = (fake.canonicalJob.upsert as jest.Mock).mock.calls[0][0];
     expect(call.create.description).toBeNull();
     expect(call.update).not.toHaveProperty('description');
+    expect((call.update.fields as Record<string, unknown>).description).toEqual(descProv);
 
     await store.upsert({
       canonicalJobId: 'pg-1',
@@ -995,10 +1007,13 @@ describe('PostgresPrismaJobStore — description overwrite protection (Spec 5177
     expect(call2.update.description).toBe('Real description');
   });
 
-  it('batch UPSERT_CANONICAL_CHUNK_SQL preserves existing description on null/blank incoming values', () => {
+  it('batch UPSERT_CANONICAL_CHUNK_SQL preserves existing description and provenance on null/blank incoming values', () => {
     expect(UPSERT_CANONICAL_CHUNK_SQL).toContain(
       'WHEN EXCLUDED."description" IS NOT NULL AND BTRIM(EXCLUDED."description") <> \'\'',
     );
     expect(UPSERT_CANONICAL_CHUNK_SQL).toContain('ELSE "canonical_job"."description"');
+    expect(UPSERT_CANONICAL_CHUNK_SQL).toContain(
+      'jsonb_build_object(\'description\', "canonical_job"."fields_json" -> \'description\')',
+    );
   });
 });
