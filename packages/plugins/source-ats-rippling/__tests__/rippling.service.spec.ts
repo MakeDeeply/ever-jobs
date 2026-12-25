@@ -977,4 +977,30 @@ describe("RipplingService compensation and work mode", () => {
       country: "United States",
     });
   });
+
+  it("skips per-job detail requests and emits no partial diagnostic when descriptionDepth is board (Spec 5177)", async () => {
+    const listed = job("board-only-1");
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.includes("/jobs?")) {
+        return { data: { items: [listed], totalPages: 1 } };
+      }
+      throw new Error(`unexpected detail request: ${url}`);
+    });
+
+    const service = new RipplingService();
+    const res = await service.scrape(
+      new ScraperInputDto({
+        siteType: [Site.RIPPLING],
+        companySlug: "vulcanforms",
+        descriptionDepth: "board",
+      }),
+    );
+
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0].id).toBe(`rippling-${listed.uuid}`);
+    expect(res.jobs[0].title).toBe("Role board-only-1");
+    expect(res.jobs[0].jobUrl).toBeTruthy();
+    expect(res.diagnostics).toBeUndefined();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
 });

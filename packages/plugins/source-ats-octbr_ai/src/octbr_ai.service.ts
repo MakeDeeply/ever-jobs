@@ -16,6 +16,7 @@ import {
   parseLocationText,
   pinUrlToHosts,
   stripHtmlTags,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   OCTBR_AI_DATA_PAGE_RE,
@@ -94,7 +95,19 @@ export class OctbrAiService implements IScraper {
       listed.splice(0, offset);
 
       const detailUrls = listed.map(({ job }) => this.detailUrl(job, company));
-      const details = await this.fetchDetails(client, detailUrls);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: detailUrls.length,
+        maxBudget: detailUrls.length,
+      });
+      const details =
+        detailBudget === 0
+          ? new Array<OctbrAiDetailJob | undefined>(detailUrls.length).fill(undefined)
+          : detailBudget < detailUrls.length
+            ? [
+                ...(await this.fetchDetails(client, detailUrls.slice(0, detailBudget))),
+                ...new Array<OctbrAiDetailJob | undefined>(detailUrls.length - detailBudget).fill(undefined),
+              ]
+            : await this.fetchDetails(client, detailUrls);
 
       listed.forEach(({ job, department }, i) => {
         jobs.push(

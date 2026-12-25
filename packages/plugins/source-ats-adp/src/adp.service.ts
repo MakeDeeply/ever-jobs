@@ -25,6 +25,7 @@ import {
   resolveCompensation,
   sleep,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   ADP_DEFAULT_MAX_LIST_PAGES,
@@ -129,12 +130,29 @@ export class AdpService implements IScraper {
     // requested window (offset .. offset + resultsWanted), so detail requests
     // are only spent on rows the caller will receive.
     const wanted = listing.jobs.slice(offset, offset + resultsWanted);
-    const details = await this.fetchDetails(
-      detailClient,
-      listing.host,
-      cid,
-      wanted,
-    );
+    const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+      defaultBudget: wanted.length,
+      maxBudget: wanted.length,
+    });
+    const details =
+      detailBudget === 0
+        ? new Array<AdpJob | null>(wanted.length).fill(null)
+        : detailBudget < wanted.length
+          ? [
+              ...(await this.fetchDetails(
+                detailClient,
+                listing.host,
+                cid,
+                wanted.slice(0, detailBudget),
+              )),
+              ...new Array<AdpJob | null>(wanted.length - detailBudget).fill(null),
+            ]
+          : await this.fetchDetails(
+              detailClient,
+              listing.host,
+              cid,
+              wanted,
+            );
 
     const jobPosts: JobPostDto[] = [];
     let diagnostics: ScrapeDiagnostics | undefined;

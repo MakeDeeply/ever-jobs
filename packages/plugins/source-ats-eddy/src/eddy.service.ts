@@ -17,6 +17,7 @@ import {
   markdownConverter,
   extractEmails,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   EDDY_ROOT_DOMAIN,
@@ -141,7 +142,19 @@ export class EddyService implements IScraper {
 
       // Best-effort, bounded per-role detail enrichment. Each detail call is independent;
       // a single failure must not nuke the batch, so fan out with Promise.allSettled.
-      const details = await this.fetchDetails(client, tenant, selected);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: selected.length,
+        maxBudget: selected.length,
+      });
+      const details =
+        detailBudget === 0
+          ? new Array<EddyJobDetail | null>(selected.length).fill(null)
+          : detailBudget < selected.length
+            ? [
+                ...(await this.fetchDetails(client, tenant, selected.slice(0, detailBudget))),
+                ...new Array<EddyJobDetail | null>(selected.length - detailBudget).fill(null),
+              ]
+            : await this.fetchDetails(client, tenant, selected);
 
       const companyName = this.deriveSlugName(tenant);
       for (let i = 0; i < selected.length; i++) {

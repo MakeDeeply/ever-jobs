@@ -18,6 +18,7 @@ import {
   extractEmails,
   parseLocationText,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   APPLICANTPRO_HOST_TEMPLATE,
@@ -107,9 +108,37 @@ export class ApplicantProService implements IScraper {
       // Only fetch as many detail pages as the caller asked for (deduped first).
       const wanted = entries.filter((e) => !seen.has(e.jobId) && seen.add(e.jobId)).slice(0, resultsWanted);
 
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
+      let detailIndex = 0;
       for (const entry of wanted) {
         try {
-          const post = await this.processEntry(client, entry, tenant, input.descriptionFormat);
+          const fetchDetail = detailIndex++ < detailBudget;
+          const post = fetchDetail
+            ? await this.processEntry(client, entry, tenant, input.descriptionFormat)
+            : this.processJob(
+                {
+                  jobId: entry.jobId,
+                  url: entry.url,
+                  canonicalUrl: null,
+                  title: `Job ${entry.jobId}`,
+                  company: null,
+                  companyName: null,
+                  description: null,
+                  descriptionHtml: null,
+                  city: null,
+                  state: null,
+                  country: null,
+                  department: null,
+                  employmentType: null,
+                  datePosted: this.parseDate(entry.lastmod),
+                  jobInfo: null,
+                },
+                tenant,
+                input.descriptionFormat,
+              );
           if (post) jobPosts.push(post);
         } catch (err: any) {
           this.logger.warn(`Error processing ApplicantPro job ${entry.jobId}: ${err.message}`);

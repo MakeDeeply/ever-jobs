@@ -19,6 +19,7 @@ import {
   extractEmails,
   toDateOnly,
   parseLocationList,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   SUBMIT4JOBS_HOST_SUFFIX,
@@ -122,7 +123,19 @@ export class Submit4jobsService implements IScraper {
       const deduped = this.dedupe(jobs);
       const selected = deduped.slice(0, resultsWanted);
 
-      await this.fetchDescriptions(client, coords, cookie, filters, selected);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: selected.length,
+        maxBudget: selected.length,
+      });
+      if (detailBudget > 0) {
+        await this.fetchDescriptions(
+          client,
+          coords,
+          cookie,
+          filters,
+          selected.slice(0, detailBudget),
+        );
+      }
 
       const jobPosts: JobPostDto[] = [];
       for (const job of selected) {

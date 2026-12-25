@@ -20,6 +20,7 @@ import {
   randomSleep,
   toDateOnly,
   toLocationDto,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   PCRECRUITER_BOARD_BASE,
@@ -125,7 +126,23 @@ export class PCRecruiterService implements IScraper {
       const firstItems = this.parseListing(firstHtml, host);
       const paging = this.parsePagingState(firstHtml);
 
-      await this.collectItems(firstItems, host, companyName, input.descriptionFormat, client, seen, jobPosts);
+      const detailBudget = {
+        remaining: resolveDescriptionDepthBudget(input.descriptionDepth, {
+          defaultBudget: resultsWanted,
+          maxBudget: resultsWanted,
+        }),
+      };
+
+      await this.collectItems(
+        firstItems,
+        host,
+        companyName,
+        input.descriptionFormat,
+        client,
+        seen,
+        jobPosts,
+        detailBudget,
+      );
 
       const total = paging.total ?? firstItems.length;
       const effectiveTotal = Math.min(total, resultsWanted);
@@ -154,6 +171,7 @@ export class PCRecruiterService implements IScraper {
             client,
             seen,
             jobPosts,
+            detailBudget,
           );
 
           // Refresh paging tokens from the latest page (the cursor advances).
@@ -321,6 +339,7 @@ export class PCRecruiterService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     seen: Set<string>,
     out: JobPostDto[],
+    detailBudget?: { remaining: number },
   ): Promise<void> {
     const fresh = items.filter((item) => item.recordId && !seen.has(item.recordId));
     if (fresh.length === 0) return;
@@ -329,9 +348,12 @@ export class PCRecruiterService implements IScraper {
       const chunk = fresh.slice(i, i + PCRECRUITER_MAX_CONCURRENCY);
       const settled = await Promise.allSettled(
         chunk.map(async (item) => {
-          const detail = item.detailUrl
-            ? await this.fetchDetail(client, item.detailUrl)
-            : null;
+          const allowDetail =
+            !detailBudget || (detailBudget.remaining > 0 && (detailBudget.remaining -= 1, true));
+          const detail =
+            allowDetail && item.detailUrl
+              ? await this.fetchDetail(client, item.detailUrl)
+              : null;
           return { item, detail };
         }),
       );

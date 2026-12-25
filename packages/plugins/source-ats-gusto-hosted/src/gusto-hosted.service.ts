@@ -23,6 +23,7 @@ import {
   parseJobPostingLd,
   parseLocationList,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   GUSTO_HOSTED_BOARD_READY_SELECTOR,
@@ -112,7 +113,14 @@ export class GustoHostedService implements IScraper, OnModuleDestroy {
       const wanted = Math.min(resultsWanted, GUSTO_HOSTED_MAX_DETAIL_FETCHES);
       const selected = items.slice(0, wanted);
 
-      const detailMap = await this.fetchDetails(selected, input);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: selected.length,
+        maxBudget: selected.length,
+      });
+      const detailMap =
+        detailBudget === 0
+          ? new Map()
+          : await this.fetchDetails(selected.slice(0, detailBudget), input);
 
       const companyFallback = this.deriveCompanyName(slug);
       const jobPosts: JobPostDto[] = [];

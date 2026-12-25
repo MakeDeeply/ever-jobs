@@ -18,6 +18,7 @@ import {
   extractEmails,
   toDateOnly,
   toLocationDto,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   VIVAHR_HOST,
@@ -88,12 +89,20 @@ export class VivaHRService implements IScraper {
       // Step 1 — fetch the listing page and enumerate role detail URLs.
       const detailUrls = await this.fetchJobUrls(client, tenant);
       const wanted = detailUrls.slice(0, resultsWanted);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
 
       // Step 2 — bounded concurrent fan-out over each role's JSON-LD detail page.
       for (let i = 0; i < wanted.length; i += VIVAHR_MAX_CONCURRENCY) {
         const chunk = wanted.slice(i, i + VIVAHR_MAX_CONCURRENCY);
         const settled = await Promise.allSettled(
-          chunk.map((url) => this.fetchJobPosting(client, url)),
+          chunk.map((url, offset) =>
+            i + offset < detailBudget
+              ? this.fetchJobPosting(client, url)
+              : Promise.resolve(this.stubPostingFromUrl(url)),
+          ),
         );
         for (const result of settled) {
           if (result.status === 'fulfilled' && result.value) {
@@ -161,6 +170,24 @@ export class VivaHRService implements IScraper {
       }
     }
     return out;
+  }
+
+  /** Build a minimal listing-only posting from a VivaHR detail URL (board mode). */
+  private stubPostingFromUrl(url: string): VivaHRJobPosting {
+    let title = 'Open Position';
+    try {
+      const segments = new URL(url).pathname.split('/').filter(Boolean);
+      const last = segments[segments.length - 1] ?? '';
+      const slug = last.replace(/^\d+-/, '').replace(/[-_]+/g, ' ').trim();
+      if (slug) {
+        title = slug.replace(/\b\w/g, (c) => c.toUpperCase());
+      } else if (last) {
+        title = `Job ${last}`;
+      }
+    } catch {
+      // keep fallback title
+    }
+    return { title, url };
   }
 
   /** Fetch a single role's detail page and parse its `JobPosting` JSON-LD. */

@@ -19,6 +19,7 @@ import {
   parseLocationText,
   toDateOnly,
   toLocationDto,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   BRASSRING_HOST,
@@ -115,7 +116,14 @@ export class BrassRingService implements IScraper {
           seen.add(job.atsId);
 
           // Best-effort enrichment from the detail page's JSON-LD (when present).
-          const enriched = await this.enrichFromDetail(client, job, tenant);
+          const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+            defaultBudget: resultsWanted,
+            maxBudget: resultsWanted,
+          });
+          const enriched =
+            jobPosts.length < detailBudget
+              ? await this.enrichFromDetail(client, job, tenant)
+              : job;
           const post = this.processJob(enriched, tenant, input.descriptionFormat);
           if (post) jobPosts.push(post);
           if (jobPosts.length >= resultsWanted) break;

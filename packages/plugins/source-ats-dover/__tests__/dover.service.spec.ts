@@ -530,4 +530,37 @@ describe('DoverService DOVER_JOB_URL_STYLE', () => {
     expect(res.jobs).toEqual([]);
     expect(res.diagnostics?.reason).toBe('blocked');
   });
+
+  it('skips per-job detail requests when descriptionDepth is board (Spec 5177)', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.includes('/careers-page-slug/')) {
+        return { data: { id: '11111111-1111-1111-1111-111111111111', slug: 'acme', name: 'Acme' } };
+      }
+      if (url.includes('/job-groups')) return { data: [] };
+      if (url.includes('/careers-page/') && url.endsWith('/jobs')) {
+        return {
+          data: {
+            results: [
+              { id: '22222222-2222-2222-2222-222222222222', title: 'Firmware Engineer', locations: [] },
+            ],
+          },
+        };
+      }
+      throw new Error(`unexpected detail GET: ${url}`);
+    });
+
+    const res = await new DoverService().scrape(
+      new ScraperInputDto({
+        siteType: [Site.DOVER],
+        companySlug: 'acme',
+        descriptionDepth: 'board',
+      }),
+    );
+
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0].atsId).toBe('22222222-2222-2222-2222-222222222222');
+    expect(res.jobs[0].title).toBe('Firmware Engineer');
+    expect(res.jobs[0].jobUrl).toBeTruthy();
+    expect(res.diagnostics).toBeUndefined();
+  });
 });

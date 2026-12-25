@@ -19,6 +19,7 @@ import {
   markdownConverter,
   extractEmails,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   ISOLVED_CAREER_HOST_SUFFIX,
@@ -107,7 +108,14 @@ export class IsolvedService implements IScraper {
       const wanted = Math.min(resultsWanted, ISOLVED_MAX_DETAIL_FETCHES);
       const selected = apiJobs.slice(0, wanted);
 
-      const detailMap = await this.fetchDetailDescriptions(client, tenant, selected);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: selected.length,
+        maxBudget: selected.length,
+      });
+      const detailMap =
+        detailBudget === 0
+          ? new Map<string, IsolvedDetailData>()
+          : await this.fetchDetailDescriptions(client, tenant, selected.slice(0, detailBudget));
 
       const companyName = meta.companyName ?? this.deriveCompanyName(tenant);
       const jobPosts: JobPostDto[] = [];

@@ -22,6 +22,7 @@ import {
   jobPostingLdFromNode,
   jobPostingLdToCompensation,
   resolveCompensation,
+  resolveDescriptionDepthBudget,
   type JobPostingLd,
 } from '@ever-jobs/common';
 import {
@@ -135,9 +136,17 @@ export class PaycomService implements IScraper {
         .filter((x) => x.atsId && !seen.has(x.atsId) && seen.add(x.atsId))
         .slice(0, resultsWanted);
 
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
+      let detailIndex = 0;
       for (const { preview, atsId } of wanted) {
         try {
-          const posting = await this.fetchDetail(client, apiOrigin, auth, atsId);
+          const posting =
+            detailIndex++ < detailBudget
+              ? await this.fetchDetail(client, apiOrigin, auth, atsId)
+              : null;
           const job = this.assemble(preview, posting, atsId, clientkey, companyName, boardOrigin);
           const post = this.toJobPost(job, input.descriptionFormat);
           if (post) jobPosts.push(post);

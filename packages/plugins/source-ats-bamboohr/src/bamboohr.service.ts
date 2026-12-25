@@ -19,6 +19,7 @@ import {
   extractEmails,
   salaryToCompensation,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   BAMBOOHR_DETAIL_CONCURRENCY,
@@ -86,7 +87,19 @@ export class BambooHRService implements IScraper {
       // The public list feed omits description/compensation/datePosted; those
       // live only on the per-job detail endpoint. Overlay the wanted slice.
       const wanted = jobs.slice(0, resultsWanted);
-      const details = await this.fetchDetails(client, wanted, companySlug);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
+      const details =
+        detailBudget === 0
+          ? new Array<BambooHRJobDetail | null>(wanted.length).fill(null)
+          : detailBudget < wanted.length
+            ? [
+                ...(await this.fetchDetails(client, wanted.slice(0, detailBudget), companySlug)),
+                ...new Array<BambooHRJobDetail | null>(wanted.length - detailBudget).fill(null),
+              ]
+            : await this.fetchDetails(client, wanted, companySlug);
 
       const jobPosts: JobPostDto[] = [];
       wanted.forEach((job, index) => {

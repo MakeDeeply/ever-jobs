@@ -13,6 +13,7 @@ import {
   createHttpClient,
   extractEmails,
   resolveCompensation,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   APPONE_DEFAULT_RESULTS_WANTED,
@@ -97,7 +98,19 @@ export class ApponeService implements IScraper {
     const posts = allPosts
       .filter((post) => post.jobPostId && post.jobTitle?.trim())
       .slice(0, resultsWanted);
-    const details = await this.fetchDetails(client, posts);
+    const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+      defaultBudget: posts.length,
+      maxBudget: posts.length,
+    });
+    const details =
+      detailBudget === 0
+        ? new Array<ApponeJobPosting | null>(posts.length).fill(null)
+        : detailBudget < posts.length
+          ? [
+              ...(await this.fetchDetails(client, posts.slice(0, detailBudget))),
+              ...new Array<ApponeJobPosting | null>(posts.length - detailBudget).fill(null),
+            ]
+          : await this.fetchDetails(client, posts);
 
     const jobs: JobPostDto[] = [];
     posts.forEach((post, index) => {

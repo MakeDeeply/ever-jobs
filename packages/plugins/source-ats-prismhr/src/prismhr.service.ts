@@ -20,6 +20,7 @@ import {
   extractEmails,
   toDateOnly,
   parseJobPostingLd,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   PRISMHR_HOST_SUFFIX,
@@ -127,7 +128,14 @@ export class PrismhrService implements IScraper {
       const wanted = Math.min(resultsWanted, PRISMHR_MAX_DETAIL_FETCHES);
       const selected = items.slice(0, wanted);
 
-      const detailMap = await this.fetchDetails(client, slug, selected);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: selected.length,
+        maxBudget: selected.length,
+      });
+      const detailMap =
+        detailBudget === 0
+          ? new Map<number, PrismhrDetailData | null>()
+          : await this.fetchDetails(client, slug, selected.slice(0, detailBudget));
 
       const resolvedCompany = companyName ?? this.deriveCompanyName(slug);
       const jobPosts: JobPostDto[] = [];

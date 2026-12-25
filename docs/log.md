@@ -5,6 +5,18 @@
 
 ---
 
+## 2026-12-25 — Spec 5177: `descriptionDepth: 'board'` rollout, validation & store description overwrite protection
+
+### Store overwrite protection, `@IsIn` + GraphQL `descriptionDepth`, shared budget helper, and 31 US detail-fetching ATS plugins
+
+**Change:**
+- **Store description overwrite protection:** Updated SQLite (`store-sqlite-drizzle`) and Postgres (`store-postgres-prisma`) single-row and batch `canonical_job` upserts so incoming `NULL`, empty, or whitespace-only descriptions never overwrite a previously saved non-empty description, while non-empty incoming descriptions still update normally. Added unit tests in both store specs.
+- **Validation & GraphQL:** Exported `DESCRIPTION_DEPTHS = ['board', 'detail-25', 'detail-all'] as const` and `DescriptionDepth` from `@ever-jobs/models`, tightened `ScraperInputDto.descriptionDepth` from `@IsString()` to `@IsIn(DESCRIPTION_DEPTHS)`, exposed `descriptionDepth` on GraphQL `SearchJobsInput` with the same `@IsIn` validator, and forwarded it from `JobsResolver` to `JobsService` only when explicitly supplied.
+- **Shared budget helper:** Added `resolveDescriptionDepthBudget()` and `isBoardOnlyDepth()` in `@ever-jobs/common` (`'board' → 0`, `'detail-25' → min(25, maxBudget)`, `'detail-all' → maxBudget`, `undefined → defaultBudget`) with unit tests.
+- **ATS & Notion rollout (Option A, 35 target plugins):** Wired `resolveDescriptionDepthBudget()` across 31 detail-fetching plugins (`rippling`, `workday`, `workable`, `adp`, `breezyhr`, `workatastartup`, `bamboohr`, `gem`, `dover`, `paylocity`, `jazzhr`, `paycom`, `appone`, `gusto-hosted`, `prismhr`, `eddy`, `isolved`, `jobvite`, `source-notion-pages`, `octbr_ai`, `polymer`, `submit4jobs`, `brassring`, `applicantpro`, `applicantstack`, `catsone`, `ceipal`, `harri`, `pcrecruiter`, `vivahr`, `workstream`), with the remaining 4 target plugins (`dayforce`, `taleo`, `avature`, `peoplefluent`) verified as listing-only (no per-job detail requests). In `board` mode, plugins skip per-job detail requests, preserve listing fields and listing-provided descriptions, emit no false `partial` diagnostics, and `source-notion-pages` reports a clean `'ok'` diagnostic note when detail-dependent filters (`location`, `isRemote`) are skipped.
+
+**Files:** `.specify/specs/5177-description-depth-board/{spec,plan,tasks}.md`, `packages/plugins/store-sqlite-drizzle/`, `packages/plugins/store-postgres-prisma/`, `packages/models/src/dtos/scraper-input.dto.ts`, `packages/common/src/utils/description-depth.ts`, `packages/common/src/index.ts`, `packages/common/__tests__/description-depth.spec.ts`, `apps/api/src/jobs/{gql-types.ts,jobs.resolver.ts}`, `apps/api/src/jobs/__tests__/{gql-types.schema.spec.ts,jobs.resolver.spec.ts}`, 31 `packages/plugins/source-*` services & specs, `docs/index.md`, `docs/log.md`.
+
 ## 2026-12-25 — Spec 5176: `not_found` `ScrapeReason` & board-level 404/410 diagnostics
 
 ### `ScrapeReason` `'not_found'` and swallowed board-level 404/410 fixes

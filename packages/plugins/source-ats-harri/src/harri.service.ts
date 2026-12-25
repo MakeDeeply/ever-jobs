@@ -20,6 +20,7 @@ import {
   normalizeUsState,
   parseLocationText,
   randomSleep,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   HARRI_HOST,
@@ -105,15 +106,23 @@ export class HarriService implements IScraper {
       }
 
       const toFetch = listJobs.slice(0, resultsWanted);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: toFetch.length,
+        maxBudget: toFetch.length,
+      });
       this.logger.log(
-        `Harri: found ${listJobs.length} job links, fetching ${toFetch.length} details`,
+        `Harri: found ${listJobs.length} job links, fetching ${detailBudget} details`,
       );
 
       // Bounded concurrent fan-out over job-detail pages.
       for (let i = 0; i < toFetch.length; i += HARRI_MAX_CONCURRENCY) {
         const chunk = toFetch.slice(i, i + HARRI_MAX_CONCURRENCY);
         const settled = await Promise.allSettled(
-          chunk.map((listJob) => this.fetchJobDetail(client, listJob)),
+          chunk.map((listJob, offset) =>
+            i + offset < detailBudget
+              ? this.fetchJobDetail(client, listJob)
+              : Promise.resolve(null),
+          ),
         );
 
         for (let idx = 0; idx < settled.length; idx++) {

@@ -278,4 +278,36 @@ describe('NotionService', () => {
     );
     expect(capped.jobs).toHaveLength(1);
   });
+
+  it('skips role sub-page detail fetches in board mode and reports skipped detail-dependent filters (Spec 5177)', async () => {
+    routeChunks({
+      [dashless(ROOT_ID)]: rootChunk(),
+    });
+
+    const service = new NotionService();
+    const res = await service.scrape(
+      inputFrom({ companySlug: dashless(ROOT_ID), descriptionDepth: 'board' }),
+    );
+    expect(res.jobs).toHaveLength(2);
+    expect(res.jobs[0].id).toBeTruthy();
+    expect(res.jobs[0].title).toBeTruthy();
+    expect(res.jobs[0].jobUrl).toBeTruthy();
+    expect(res.diagnostics).toBeUndefined();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+
+    mockPost.mockClear();
+    const filtered = await service.scrape(
+      inputFrom({
+        companySlug: dashless(ROOT_ID),
+        descriptionDepth: 'board',
+        location: 'Austin',
+        isRemote: true,
+      }),
+    );
+    expect(filtered.jobs).toHaveLength(2);
+    expect(filtered.diagnostics?.reason).toBe('ok');
+    expect(filtered.diagnostics?.detail).toContain('location');
+    expect(filtered.diagnostics?.detail).toContain('isRemote');
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
 });

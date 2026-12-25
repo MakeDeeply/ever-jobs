@@ -460,4 +460,29 @@ describe('PaycomService', () => {
     expect(res.jobs).toEqual([]);
     expect(res.diagnostics?.reason).toBe('blocked');
   });
+
+  it('skips per-job detail requests when descriptionDepth is board (Spec 5177)', async () => {
+    const boardHtml = `<html><script>configsFromHost={"sessionJWT":"tok123"};</script></html>`;
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.includes('/career-page')) return { data: boardHtml };
+      if (url.includes('/company-name')) return { data: { companyName: 'Acme Corp' } };
+      throw new Error(`unexpected detail GET: ${url}`);
+    });
+    mockPost.mockResolvedValue({
+      data: {
+        jobPostingPreviews: [preview()],
+        jobPostingPreviewsCount: 1,
+      },
+    });
+
+    const res = await service.scrape(
+      input({ companySlug: CLIENTKEY, companyUrl: undefined, descriptionDepth: 'board' }),
+    );
+
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0].atsId).toBe('60339');
+    expect(res.jobs[0].title).toBeTruthy();
+    expect(res.jobs[0].jobUrl).toBeTruthy();
+    expect(res.diagnostics).toBeUndefined();
+  });
 });

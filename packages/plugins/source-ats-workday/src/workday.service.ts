@@ -22,6 +22,7 @@ import {
   regionNameFromCode,
   randomSleep,
   salaryToCompensation,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   WORKDAY_HEADERS,
@@ -120,7 +121,9 @@ export class WorkdayService implements IScraper {
     const timeBudget = resolveWorkdayScrapeTimeBudget();
     const timeBudgetMs = timeBudget.budgetMs;
     const budget: WorkdayScrapeBudget = {
-      maxDetailFetches: readWorkdayMaxDetailFetches(),
+      maxDetailFetches: resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: readWorkdayMaxDetailFetches(),
+      }),
       timeBudgetMs,
       timeBudgetLabel:
         `${WORKDAY_SCRAPE_TIME_BUDGET_ENV_VAR}=${timeBudget.configuredMs}` +
