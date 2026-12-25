@@ -21,6 +21,7 @@ import {
   parseJobPostingLd,
   parseLocationList,
   resolveCompensation,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 
 import {
@@ -65,7 +66,19 @@ export class BreezyHRService implements IScraper {
 
       // The list endpoint omits the posting body and structured pay; overlay
       // each job with its public detail page (ld+json) before mapping.
-      const details = await this.fetchDetails(client, listings, company);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: listings.length,
+        maxBudget: listings.length,
+      });
+      const details =
+        detailBudget === 0
+          ? new Array<BreezyDetail | null>(listings.length).fill(null)
+          : detailBudget < listings.length
+            ? [
+                ...(await this.fetchDetails(client, listings.slice(0, detailBudget), company)),
+                ...new Array<BreezyDetail | null>(listings.length - detailBudget).fill(null),
+              ]
+            : await this.fetchDetails(client, listings, company);
 
       listings.forEach((listing, index) => {
         try {

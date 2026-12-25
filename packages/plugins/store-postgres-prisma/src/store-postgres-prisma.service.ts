@@ -413,6 +413,23 @@ export class PostgresPrismaJobStore implements IJobStore, IJobObservationStore {
 
   async upsert(job: CanonicalJob): Promise<CanonicalJob> {
     const row = toPrismaCanonicalJobRow(job);
+    const hasDescription =
+      row.description != null && row.description.trim() !== '';
+    let updateFields = row.fields;
+    if (!hasDescription) {
+      const existing = await this.client.canonicalJob.findUnique({
+        where: { canonicalJobId: row.canonicalJobId },
+      });
+      const existingDescProv = (
+        existing?.fields as Record<string, unknown> | undefined
+      )?.description;
+      if (existingDescProv !== undefined) {
+        updateFields = {
+          ...(row.fields as Record<string, unknown>),
+          description: existingDescProv,
+        };
+      }
+    }
     await this.client.canonicalJob.upsert({
       where: { canonicalJobId: row.canonicalJobId },
       create: row,
@@ -420,10 +437,10 @@ export class PostgresPrismaJobStore implements IJobStore, IJobObservationStore {
         title: row.title,
         company: row.company,
         location: row.location,
-        description: row.description,
+        ...(hasDescription ? { description: row.description } : {}),
         url: row.url,
         mergedAt: row.mergedAt,
-        fields: row.fields,
+        fields: updateFields,
         sources: row.sources,
       },
     });
@@ -712,10 +729,20 @@ WITH incoming AS (
     "title" = EXCLUDED."title",
     "company" = EXCLUDED."company",
     "location" = EXCLUDED."location",
-    "description" = EXCLUDED."description",
+    "description" = CASE
+      WHEN EXCLUDED."description" IS NOT NULL AND BTRIM(EXCLUDED."description") <> ''
+      THEN EXCLUDED."description"
+      ELSE "canonical_job"."description"
+    END,
     "url" = EXCLUDED."url",
     "merged_at" = EXCLUDED."merged_at",
-    "fields_json" = EXCLUDED."fields_json",
+    "fields_json" = CASE
+      WHEN EXCLUDED."description" IS NOT NULL AND BTRIM(EXCLUDED."description") <> ''
+      THEN EXCLUDED."fields_json"
+      WHEN "canonical_job"."fields_json" ? 'description'
+      THEN EXCLUDED."fields_json" || jsonb_build_object('description', "canonical_job"."fields_json" -> 'description')
+      ELSE EXCLUDED."fields_json"
+    END,
     "sources_json" = EXCLUDED."sources_json"
   RETURNING (xmax = 0) AS inserted
 )

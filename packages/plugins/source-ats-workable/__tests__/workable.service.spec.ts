@@ -187,4 +187,21 @@ describe('WorkableService public path', () => {
     } as ScraperInputDto);
     expect(res.jobs.length).toBe(0);
   });
+
+  it('skips per-job detail requests when descriptionDepth is board (Spec 5177)', async () => {
+    const job = widgetJob();
+    routeGet([job], { [job.shortcode]: detail() }, { name: 'Shift Robotics' });
+    const res = await new WorkableService().scrape({
+      companySlug: 'shift-robotics',
+      siteType: [Site.WORKABLE],
+      resultsWanted: 10,
+      descriptionDepth: 'board',
+    } as ScraperInputDto);
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0].atsId).toBe('CE4DD737B9');
+    expect(res.jobs[0].title).toBe(job.title);
+    expect(res.jobs[0].jobUrl).toBeTruthy();
+    expect(res.diagnostics).toBeUndefined();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
 });

@@ -20,6 +20,7 @@ import {
   randomSleep,
   toDateOnly,
   firstPublicUrl,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   CEIPAL_API_BASE,
@@ -119,6 +120,13 @@ export class CeipalService implements IScraper {
         );
       }
 
+      const detailBudget = {
+        remaining: resolveDescriptionDepthBudget(input.descriptionDepth, {
+          defaultBudget: resultsWanted,
+          maxBudget: resultsWanted,
+        }),
+      };
+
       await this.collectRows(
         client,
         apiKey,
@@ -128,6 +136,7 @@ export class CeipalService implements IScraper {
         input.descriptionFormat,
         seen,
         jobPosts,
+        detailBudget,
       );
 
       const numPages = Math.max(1, first.numPages || 1);
@@ -169,6 +178,7 @@ export class CeipalService implements IScraper {
             input.descriptionFormat,
             seen,
             jobPosts,
+            detailBudget,
           );
 
           if (jobPosts.length >= resultsWanted) break;
@@ -248,11 +258,19 @@ export class CeipalService implements IScraper {
     format: DescriptionFormat | undefined,
     seen: Set<string>,
     out: JobPostDto[],
+    detailBudget?: { remaining: number },
   ): Promise<void> {
     if (rows.length === 0) return;
 
     // Identify rows that need a detail fetch (no usable description on the row).
-    const needsDetail = rows.map((row) => !this.rawDescription(row));
+    const needsDetail = rows.map((row) => {
+      if (this.rawDescription(row)) return false;
+      if (detailBudget) {
+        if (detailBudget.remaining <= 0) return false;
+        detailBudget.remaining -= 1;
+      }
+      return true;
+    });
     const detailResults = await Promise.allSettled(
       rows.map((row, i) =>
         needsDetail[i] ? this.fetchJobDetail(client, apiKey, row) : Promise.resolve(null),

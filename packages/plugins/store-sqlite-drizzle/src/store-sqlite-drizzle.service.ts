@@ -274,6 +274,8 @@ export class SqliteDrizzleJobStore implements IJobStore, IJobObservationStore {
 
   async upsert(job: CanonicalJob): Promise<CanonicalJob> {
     const row = toCanonicalJobRow(job);
+    const hasDescription =
+      row.description != null && row.description.trim() !== '';
     this.db
       .insert(canonicalJob)
       .values(row)
@@ -283,10 +285,16 @@ export class SqliteDrizzleJobStore implements IJobStore, IJobObservationStore {
           title: row.title,
           company: row.company,
           location: row.location,
-          description: row.description,
+          ...(hasDescription ? { description: row.description } : {}),
           url: row.url,
           mergedAt: row.mergedAt,
-          fieldsJson: row.fieldsJson,
+          fieldsJson: hasDescription
+            ? row.fieldsJson
+            : sql`CASE
+                WHEN json_extract(${canonicalJob.fieldsJson}, '$.description') IS NOT NULL
+                THEN json_set(${row.fieldsJson}, '$.description', json(json_extract(${canonicalJob.fieldsJson}, '$.description')))
+                ELSE ${row.fieldsJson}
+              END`,
           sourcesJson: row.sourcesJson,
           companyLc: row.companyLc,
           titleLc: row.titleLc,
@@ -530,10 +538,20 @@ export class SqliteDrizzleJobStore implements IJobStore, IJobObservationStore {
              title = excluded.title,
              company = excluded.company,
              location = excluded.location,
-             description = excluded.description,
+             description = CASE
+               WHEN excluded.description IS NOT NULL AND TRIM(excluded.description) <> ''
+               THEN excluded.description
+               ELSE canonical_job.description
+             END,
              url = excluded.url,
              merged_at = excluded.merged_at,
-             fields_json = excluded.fields_json,
+             fields_json = CASE
+               WHEN excluded.description IS NOT NULL AND TRIM(excluded.description) <> ''
+               THEN excluded.fields_json
+               WHEN json_extract(canonical_job.fields_json, '$.description') IS NOT NULL
+               THEN json_set(excluded.fields_json, '$.description', json(json_extract(canonical_job.fields_json, '$.description')))
+               ELSE excluded.fields_json
+             END,
              sources_json = excluded.sources_json,
              company_lc = excluded.company_lc,
              title_lc = excluded.title_lc,

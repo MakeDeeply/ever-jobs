@@ -20,6 +20,7 @@ import {
   parseLocationText,
   randomSleep,
   stripParentheticals,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   CATSONE_HOST_TEMPLATE,
@@ -153,10 +154,22 @@ export class CatsoneService implements IScraper {
       }
 
       // Step 3 — fan out description fetches when caller wants descriptions.
-      const wantsDescription = input.descriptionFormat !== undefined;
-      const details = wantsDescription
-        ? await this.fetchDescriptions(client, stubs)
-        : stubs.map((s) => ({ ...s, descriptionHtml: null } as CatsoneJobDetail));
+      const defaultBudget = input.descriptionFormat !== undefined ? stubs.length : 0;
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget,
+        maxBudget: stubs.length,
+      });
+      const details: CatsoneJobDetail[] =
+        detailBudget === 0
+          ? stubs.map((s) => ({ ...s, descriptionHtml: null } as CatsoneJobDetail))
+          : detailBudget < stubs.length
+            ? [
+                ...(await this.fetchDescriptions(client, stubs.slice(0, detailBudget))),
+                ...stubs
+                  .slice(detailBudget)
+                  .map((s) => ({ ...s, descriptionHtml: null } as CatsoneJobDetail)),
+              ]
+            : await this.fetchDescriptions(client, stubs);
 
       // Step 4 — map to JobPostDto.
       const jobPosts: JobPostDto[] = [];

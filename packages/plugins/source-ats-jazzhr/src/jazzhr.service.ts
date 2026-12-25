@@ -18,6 +18,7 @@ import {
   htmlToPlainText,
   markdownConverter,
   parseLocationList,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   JAZZHR_DETAIL_CONCURRENCY,
@@ -92,7 +93,19 @@ export class JazzHRService implements IScraper {
       const boardCompanyName = this.organizationName($);
       const listings = this.parseBoard($, companySlug).slice(0, resultsWanted);
 
-      const details = await this.fetchDetails(client, companySlug, listings);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: listings.length,
+        maxBudget: listings.length,
+      });
+      const details =
+        detailBudget === 0
+          ? new Array<JazzHRJobDetail | null>(listings.length).fill(null)
+          : detailBudget < listings.length
+            ? [
+                ...(await this.fetchDetails(client, companySlug, listings.slice(0, detailBudget))),
+                ...new Array<JazzHRJobDetail | null>(listings.length - detailBudget).fill(null),
+              ]
+            : await this.fetchDetails(client, companySlug, listings);
 
       const jobs: JobPostDto[] = [];
       listings.forEach((listing, index) => {

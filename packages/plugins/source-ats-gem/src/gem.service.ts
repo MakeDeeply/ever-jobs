@@ -9,7 +9,7 @@ import { classifyScrapeError,
   Site,
   getJobTypeFromString,
 } from '@ever-jobs/models';
-import { createHttpClient, extractEmails, htmlToPlainText, markdownConverter, resolveCompensation, toLocationDtos } from '@ever-jobs/common';
+import { createHttpClient, extractEmails, htmlToPlainText, markdownConverter, resolveCompensation, resolveDescriptionDepthBudget, toLocationDtos } from '@ever-jobs/common';
 import {
   GEM_API_ENDPOINT,
   GEM_BASE_URL,
@@ -133,7 +133,19 @@ export class GemService implements IScraper {
     const postings = allPostings
       .filter((posting) => (posting.extId ?? posting.id) && posting.title?.trim())
       .slice(0, resultsWanted);
-    const details = await this.fetchDetails(client, slug, postings);
+    const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+      defaultBudget: postings.length,
+      maxBudget: postings.length,
+    });
+    const details =
+      detailBudget === 0
+        ? new Array<GemExternalJobPosting | null>(postings.length).fill(null)
+        : detailBudget < postings.length
+          ? [
+              ...(await this.fetchDetails(client, slug, postings.slice(0, detailBudget))),
+              ...new Array<GemExternalJobPosting | null>(postings.length - detailBudget).fill(null),
+            ]
+          : await this.fetchDetails(client, slug, postings);
 
     const jobs: JobPostDto[] = [];
     postings.forEach((posting, index) => {

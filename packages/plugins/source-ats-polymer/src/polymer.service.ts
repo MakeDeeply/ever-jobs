@@ -19,6 +19,7 @@ import {
   parseLocationText,
   randomSleep,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   POLYMER_HOST,
@@ -93,7 +94,20 @@ export class PolymerService implements IScraper {
 
       // Hydrate descriptions + department from the per-job detail endpoint with a
       // bounded concurrent fan-out (the list rows carry no body).
-      const details = await this.fetchDetails(client, slug, rows.slice(0, resultsWanted));
+      const wanted = rows.slice(0, resultsWanted);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
+      const details: PolymerJobDetail[] =
+        detailBudget === 0
+          ? wanted
+          : detailBudget < wanted.length
+            ? [
+                ...(await this.fetchDetails(client, slug, wanted.slice(0, detailBudget))),
+                ...wanted.slice(detailBudget),
+              ]
+            : await this.fetchDetails(client, slug, wanted);
 
       this.collect(details, slug, companyName, input.descriptionFormat, seen, jobPosts);
 

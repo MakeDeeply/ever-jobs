@@ -477,4 +477,65 @@ describe('SqliteDrizzleJobStore — list-mode scale (Spec 1722 / FR-15)', () => 
       store.close();
     }
   });
+
+  it('preserves stored description when a subsequent board-only upsert supplies undefined, empty, or whitespace (Spec 5177)', async () => {
+    const store = new SqliteDrizzleJobStore({ databaseUrl: ':memory:' });
+    try {
+      const base = {
+        canonicalJobId: 'desc-keep-1',
+        title: 'Staff Engineer',
+        company: 'Acme',
+        location: 'Remote',
+        url: 'https://example.com/1',
+        sources: [],
+        fields: {},
+        mergedAt: '2026-01-01T00:00:00.000Z',
+      };
+
+      const descProvenance = {
+        value: 'Full stored description.',
+        _source: Site.WORKDAY,
+        _sourceId: 'w-1',
+        _observedAt: '2026-01-01T00:00:00.000Z',
+      };
+      await store.upsert({
+        ...base,
+        description: 'Full stored description.',
+        fields: { description: descProvenance },
+      });
+
+      // Single-row upsert with missing/empty/whitespace description keeps stored text & provenance.
+      await store.upsert({ ...base, title: 'Staff Engineer (v2)', description: undefined, fields: {} });
+      const afterSingle = await store.getById('desc-keep-1');
+      expect(afterSingle?.description).toBe('Full stored description.');
+      expect(afterSingle?.title).toBe('Staff Engineer (v2)');
+      expect(afterSingle?.fields.description).toEqual(descProvenance);
+
+      await store.upsert({ ...base, description: '', fields: {} });
+      expect((await store.getById('desc-keep-1'))?.description).toBe('Full stored description.');
+
+      // Batch upsertMany with missing/whitespace description also keeps stored text & provenance.
+      await store.upsertMany([{ ...base, title: 'Staff Engineer (v3)', description: '   ', fields: {} }]);
+      const afterBatch = await store.getById('desc-keep-1');
+      expect(afterBatch?.description).toBe('Full stored description.');
+      expect(afterBatch?.title).toBe('Staff Engineer (v3)');
+      expect(afterBatch?.fields.description).toEqual(descProvenance);
+
+      // Non-empty incoming description still updates the stored value and provenance.
+      const updatedProvenance = {
+        value: 'Updated full description.',
+        _source: Site.WORKDAY,
+        _sourceId: 'w-1',
+        _observedAt: '2026-01-02T00:00:00.000Z',
+      };
+      await store.upsertMany([
+        { ...base, description: 'Updated full description.', fields: { description: updatedProvenance } },
+      ]);
+      const afterUpdate = await store.getById('desc-keep-1');
+      expect(afterUpdate?.description).toBe('Updated full description.');
+      expect(afterUpdate?.fields.description).toEqual(updatedProvenance);
+    } finally {
+      store.close();
+    }
+  });
 });

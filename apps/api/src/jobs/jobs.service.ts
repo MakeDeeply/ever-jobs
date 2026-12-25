@@ -483,7 +483,11 @@ function settledDiagnostic(
     // hid a partial outage behind a non-zero count, and left an `ok` row
     // carrying an error string in `detail`.
     const reason: ScrapeReason =
-      jobs.length > 0 ? (diag ? 'partial' : 'ok') : (diag?.reason ?? 'empty');
+      jobs.length > 0
+        ? diag && diag.reason !== 'ok'
+          ? 'partial'
+          : 'ok'
+        : (diag?.reason ?? 'empty');
     return { count: jobs.length, reason, detail: diag?.detail };
   }
   // "We deliberately stopped calling this source" is its own operational

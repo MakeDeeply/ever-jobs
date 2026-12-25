@@ -21,6 +21,7 @@ import {
   parseJobPostingLd,
   resolveCompensation,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   PAYLOCITY_DETAIL_CONCURRENCY,
@@ -82,7 +83,19 @@ export class PaylocityService implements IScraper {
     const wanted = jobs.slice(0, resultsWanted);
 
     // Overlay each job with its detail page (full description + Job Type).
-    const details = await this.fetchDetails(client, wanted, guid);
+    const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+      defaultBudget: wanted.length,
+      maxBudget: wanted.length,
+    });
+    const details =
+      detailBudget === 0
+        ? new Array<PaylocityJobDetail | null>(wanted.length).fill(null)
+        : detailBudget < wanted.length
+          ? [
+              ...(await this.fetchDetails(client, wanted.slice(0, detailBudget), guid)),
+              ...new Array<PaylocityJobDetail | null>(wanted.length - detailBudget).fill(null),
+            ]
+          : await this.fetchDetails(client, wanted, guid);
 
     const jobPosts: JobPostDto[] = [];
     wanted.forEach((job, i) => {

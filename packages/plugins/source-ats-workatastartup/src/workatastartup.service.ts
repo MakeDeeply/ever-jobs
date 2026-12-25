@@ -23,6 +23,7 @@ import {
   jobPostingLdToCompensation,
   JobPostingLd,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   WAAS_DETAIL_CONCURRENCY,
@@ -116,7 +117,19 @@ export class WorkAtAStartupService implements IScraper {
       `Work at a Startup: found ${rawJobs.length} jobs for ${companySlug}, fetching ${wanted.length} details`,
     );
 
-    const details = await this.fetchDetails(client, wanted);
+    const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+      defaultBudget: wanted.length,
+      maxBudget: wanted.length,
+    });
+    const details =
+      detailBudget === 0
+        ? new Array<WaasDetail | null>(wanted.length).fill(null)
+        : detailBudget < wanted.length
+          ? [
+              ...(await this.fetchDetails(client, wanted.slice(0, detailBudget))),
+              ...new Array<WaasDetail | null>(wanted.length - detailBudget).fill(null),
+            ]
+          : await this.fetchDetails(client, wanted);
 
     const jobPosts: JobPostDto[] = [];
     wanted.forEach((job, i) => {

@@ -380,4 +380,22 @@ describe('SearchJobsInput under the global ValidationPipe (Spec 1689)', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     },
   );
+
+  // Spec 5177 — descriptionDepth is validated against DESCRIPTION_DEPTHS on GraphQL & REST.
+  it.each(['board', 'detail-25', 'detail-all'])(
+    'accepts descriptionDepth %j (Spec 5177)',
+    async (depth) => {
+      const out = await pipe.transform({ searchTerm: 'x', descriptionDepth: depth }, meta);
+      expect(out.descriptionDepth).toBe(depth);
+    },
+  );
+
+  it.each(['bogus', 'BOARD', 'detail-10', ''])(
+    'rejects descriptionDepth %j with a BadRequestException (Spec 5177)',
+    async (depth) => {
+      await expect(
+        pipe.transform({ searchTerm: 'x', descriptionDepth: depth }, meta),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    },
+  );
 });

@@ -21,6 +21,7 @@ import {
   normalizeUsState,
   parseLocationText,
   randomSleep,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   WORKSTREAM_HOST,
@@ -115,13 +116,21 @@ export class WorkstreamService implements IScraper {
       }
 
       const toFetch = listJobs.slice(0, resultsWanted);
-      this.logger.log(`Workstream: found ${listJobs.length} job links, fetching ${toFetch.length} details`);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: toFetch.length,
+        maxBudget: toFetch.length,
+      });
+      this.logger.log(`Workstream: found ${listJobs.length} job links, fetching ${detailBudget} details`);
 
       // Bounded concurrent fan-out over detail pages.
       for (let i = 0; i < toFetch.length; i += WORKSTREAM_MAX_CONCURRENCY) {
         const chunk = toFetch.slice(i, i + WORKSTREAM_MAX_CONCURRENCY);
         const settled = await Promise.allSettled(
-          chunk.map((listJob) => this.fetchJobDetail(client, listJob)),
+          chunk.map((listJob, offset) =>
+            i + offset < detailBudget
+              ? this.fetchJobDetail(client, listJob)
+              : Promise.resolve(null),
+          ),
         );
 
         for (let idx = 0; idx < settled.length; idx++) {
@@ -153,7 +162,7 @@ export class WorkstreamService implements IScraper {
           }
         }
 
-        if (i + WORKSTREAM_MAX_CONCURRENCY < toFetch.length) {
+        if (i + WORKSTREAM_MAX_CONCURRENCY < Math.min(toFetch.length, detailBudget)) {
           await randomSleep(WORKSTREAM_REQUEST_DELAY_MS, WORKSTREAM_REQUEST_DELAY_MS * 2);
         }
       }

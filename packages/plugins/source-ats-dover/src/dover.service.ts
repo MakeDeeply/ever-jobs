@@ -20,6 +20,7 @@ import {
   extractEmails,
   toDateOnly,
   resolveCompensation,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   DOVER_ROOT_DOMAIN,
@@ -142,9 +143,15 @@ export class DoverService implements IScraper {
         .slice(0, resultsWanted);
 
       // Step 3 — overlay each role's detail and emit it.
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
+      let detailIndex = 0;
       for (const { listing, jobId } of wanted) {
         try {
-          const detail = await this.fetchDetail(client, jobId);
+          const detail =
+            detailIndex++ < detailBudget ? await this.fetchDetail(client, jobId) : null;
           const job = this.assemble(listing, detail, jobId, clientId, slug, pageName,
             departmentByJobId.get(jobId) ?? null, urlStyle);
           const post = this.toJobPost(job, input.descriptionFormat);

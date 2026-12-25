@@ -17,6 +17,7 @@ import {
   markdownConverter,
   resolveCompensation,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   WORKABLE_API_URL,
@@ -99,7 +100,19 @@ export class WorkableService implements IScraper {
 
       // The widget list omits description and work-mode; overlay each job with
       // its public v2 detail (rich body + workplace) before mapping.
-      const details = await this.fetchDetails(client, limited, companySlug);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: limited.length,
+        maxBudget: limited.length,
+      });
+      const details =
+        detailBudget === 0
+          ? new Array<WorkableJobDetail | null>(limited.length).fill(null)
+          : detailBudget < limited.length
+            ? [
+                ...(await this.fetchDetails(client, limited.slice(0, detailBudget), companySlug)),
+                ...new Array<WorkableJobDetail | null>(limited.length - detailBudget).fill(null),
+              ]
+            : await this.fetchDetails(client, limited, companySlug);
 
       const jobPosts: JobPostDto[] = [];
       limited.forEach((job, index) => {

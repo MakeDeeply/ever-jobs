@@ -26,6 +26,7 @@ import {
   regionNameFromCode,
   salaryToCompensation,
   aggregateCompensation,
+  resolveDescriptionDepthBudget,
 } from "@ever-jobs/common";
 import {
   RIPPLING_BASE_URL,
@@ -134,8 +135,36 @@ export class RipplingService implements IScraper {
       if (totalPages !== undefined && page + 1 >= totalPages) break;
     }
 
+    const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+      defaultBudget: listedJobs.length,
+      maxBudget: listedJobs.length,
+    });
     const { jobs: enrichedJobs, stats: detailStats } =
-      await this.enrichJobsFromDetails(client, listedJobs, companySlug);
+      detailBudget === 0
+        ? {
+            jobs: listedJobs,
+            stats: {
+              attempted: 0,
+              succeeded: 0,
+              failed: 0,
+              skipped: 0,
+              notFoundFailures: 0,
+              abortedOn404: false,
+            },
+          }
+        : detailBudget < listedJobs.length
+          ? await (async () => {
+              const res = await this.enrichJobsFromDetails(
+                client,
+                listedJobs.slice(0, detailBudget),
+                companySlug,
+              );
+              return {
+                jobs: [...res.jobs, ...listedJobs.slice(detailBudget)],
+                stats: res.stats,
+              };
+            })()
+          : await this.enrichJobsFromDetails(client, listedJobs, companySlug);
     const jobPosts = enrichedJobs
       .map((job) => {
         try {

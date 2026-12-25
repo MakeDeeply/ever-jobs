@@ -18,6 +18,7 @@ import {
   extractEmails,
   parseLocationText,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   APPLICANTSTACK_HOST_TEMPLATE,
@@ -114,9 +115,22 @@ export class ApplicantStackService implements IScraper {
         .slice(0, resultsWanted);
 
       const tenantCompany = this.deriveCompanyName(undefined, tenant);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
+      let detailIndex = 0;
       for (const opening of wanted) {
         try {
-          const post = await this.processOpening(client, opening, tenant, tenantCompany, input.descriptionFormat);
+          const shouldFetchDetail = detailIndex++ < detailBudget;
+          const post = await this.processOpening(
+            client,
+            opening,
+            tenant,
+            tenantCompany,
+            input.descriptionFormat,
+            shouldFetchDetail,
+          );
           if (post) jobPosts.push(post);
         } catch (err: any) {
           this.logger.warn(`Error processing ApplicantStack job ${opening.jobId}: ${err.message}`);
@@ -225,8 +239,9 @@ export class ApplicantStackService implements IScraper {
     tenant: string,
     tenantCompany: string,
     format: DescriptionFormat | undefined,
+    shouldFetchDetail = true,
   ): Promise<JobPostDto | null> {
-    const detail = await this.fetchDetail(client, opening);
+    const detail = shouldFetchDetail ? await this.fetchDetail(client, opening) : null;
     const job = this.assembleJob(opening, detail, tenant, tenantCompany);
     return this.processJob(job, format);
   }

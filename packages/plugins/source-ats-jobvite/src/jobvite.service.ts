@@ -20,6 +20,7 @@ import {
   parseLocationText,
   parseJobPostingLd,
   jobPostingLdToCompensation,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   JOBVITE_ROOT_DOMAIN,
@@ -108,7 +109,14 @@ export class JobviteService implements IScraper {
       const wanted = Math.min(resultsWanted, JOBVITE_MAX_DETAIL_FETCHES);
       const selected = items.slice(0, wanted);
 
-      const detailMap = await this.fetchDetails(client, slug, selected);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: selected.length,
+        maxBudget: selected.length,
+      });
+      const detailMap =
+        detailBudget === 0
+          ? new Map<string, JobviteDetailData | null>()
+          : await this.fetchDetails(client, slug, selected.slice(0, detailBudget));
 
       const resolvedCompany = companyName ?? this.deriveCompanyName(slug);
       const jobPosts: JobPostDto[] = [];

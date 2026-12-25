@@ -1996,5 +1996,39 @@ describe('WorkdayService — Spec 720 / T05', () => {
         'wd-bostondynamics-hardware-technician',
       );
     });
+
+    it('skips per-job detail GETs when descriptionDepth is board (Spec 5177)', async () => {
+      mockGet.mockRejectedValue(new Error('detail GET must not run in board mode'));
+      mockPost.mockResolvedValue({
+        data: {
+          total: 1,
+          jobPostings: [
+            {
+              title: 'Robotics Engineer',
+              externalPath: '/job/Waltham-MA/Robotics-Engineer_JR1002',
+              locationsText: 'Waltham, MA',
+              postedOn: 'Posted Today',
+              bulletFields: ['JR1002'],
+            },
+          ],
+        },
+      });
+
+      const res = await service.scrape(
+        new ScraperInputDto({
+          siteType: [Site.WORKDAY],
+          companySlug: 'bostondynamics:wd1:Boston_Dynamics',
+          resultsWanted: 10,
+          descriptionDepth: 'board',
+        }),
+      );
+
+      expect(res.jobs).toHaveLength(1);
+      expect(res.jobs[0].id).toBe('wd-bostondynamics-JR1002');
+      expect(res.jobs[0].title).toBe('Robotics Engineer');
+      expect(res.jobs[0].jobUrl).toBeTruthy();
+      expect(res.diagnostics).toBeUndefined();
+      expect(mockGet).not.toHaveBeenCalled();
+    });
   });
 });

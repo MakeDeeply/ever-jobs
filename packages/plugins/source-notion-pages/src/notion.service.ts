@@ -10,6 +10,7 @@ import { classifyScrapeError,
   LocationDto,
   ScraperInputDto,
   Site,
+  ScrapeDiagnostics,
 } from '@ever-jobs/models';
 import {
   createHttpClient,
@@ -17,6 +18,7 @@ import {
   parseLocationList,
   salaryToCompensation,
   toDateOnly,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   NOTION_API_URL,
@@ -92,7 +94,19 @@ export class NotionService implements IScraper {
       const companyName =
         this.companyNameFromRoot(root) ?? input.companySlug ?? 'Notion';
 
-      const details = await this.fetchDetails(client, roles);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: roles.length,
+        maxBudget: roles.length,
+      });
+      const details =
+        detailBudget === 0
+          ? new Map<string, NotionRoleDetail>()
+          : await this.fetchDetails(client, roles.slice(0, detailBudget));
+      const skippedFilters: string[] = [];
+      if (detailBudget === 0) {
+        if (this.normalize(input.location)) skippedFilters.push('location');
+        if (input.isRemote === true) skippedFilters.push('isRemote');
+      }
       const jobs = this.applyInput(
         roles.map((role) =>
           this.toJobPost(
@@ -104,9 +118,22 @@ export class NotionService implements IScraper {
           ),
         ),
         input,
+        detailBudget === 0,
       );
 
       this.logger.log(`Notion: scraped ${jobs.length} jobs for ${pageId}`);
+      if (skippedFilters.length > 0) {
+        this.logger.warn(
+          `Notion: skipped detail-dependent filter(s) [${skippedFilters.join(', ')}] in board descriptionDepth mode`,
+        );
+        return new JobResponseDto(
+          jobs,
+          new ScrapeDiagnostics(
+            'ok',
+            `Skipped detail-dependent filter(s) (${skippedFilters.join(', ')}) because descriptionDepth=board skips role sub-page fetches`,
+          ),
+        );
+      }
       return new JobResponseDto(jobs);
     } catch (error: unknown) {
       this.logger.error(`Notion scrape failed for ${pageId}: ${this.errorLabel(error)}`);
@@ -272,7 +299,11 @@ export class NotionService implements IScraper {
     });
   }
 
-  private applyInput(jobs: JobPostDto[], input: ScraperInputDto): JobPostDto[] {
+  private applyInput(
+    jobs: JobPostDto[],
+    input: ScraperInputDto,
+    boardOnly = false,
+  ): JobPostDto[] {
     let filtered = jobs;
 
     const searchTerm = this.normalize(input.searchTerm).toLowerCase();
@@ -285,7 +316,7 @@ export class NotionService implements IScraper {
     }
 
     const locationTerm = this.normalize(input.location).toLowerCase();
-    if (locationTerm) {
+    if (locationTerm && !boardOnly) {
       filtered = filtered.filter((job) =>
         this.normalize(job.location?.displayLocation())
           .toLowerCase()
@@ -293,7 +324,7 @@ export class NotionService implements IScraper {
       );
     }
 
-    if (input.isRemote === true) {
+    if (input.isRemote === true && !boardOnly) {
       filtered = filtered.filter((job) => job.isRemote === true);
     }
 
