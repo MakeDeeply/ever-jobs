@@ -147,7 +147,7 @@ describe('JumpTradingService — Greenhouse delegation (Spec 1737)', () => {
       const service = new JumpTradingService(registryWith());
       const result = await service.scrape({ siteType: [Site.JUMP_TRADING] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

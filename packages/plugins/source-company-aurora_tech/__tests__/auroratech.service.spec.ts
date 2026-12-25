@@ -269,7 +269,7 @@ describe('AuroraTechService — Spec 5102', () => {
         siteType: [Site.AURORA_TECH],
       } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
       expect(mockGet).toHaveBeenCalledTimes(1);
     });
 

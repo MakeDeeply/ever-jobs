@@ -344,7 +344,7 @@ describe('Spec 1704 — GoogleService', () => {
     it('a first-page 404 without an interstitial keeps its usual classification', async () => {
       mockGet.mockRejectedValueOnce(axiosError('Request failed with status code 404', { status: 404, data: 'nope' }));
       const result = await new GoogleService().scrape(input());
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

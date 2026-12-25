@@ -147,7 +147,7 @@ describe('Point72Service — Greenhouse delegation (Spec 1737)', () => {
       const service = new Point72Service(registryWith());
       const result = await service.scrape({ siteType: [Site.POINT72] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

@@ -147,7 +147,7 @@ describe('JaneStreetService — Greenhouse delegation (Spec 1737)', () => {
       const service = new JaneStreetService(registryWith());
       const result = await service.scrape({ siteType: [Site.JANE_STREET] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

@@ -204,7 +204,7 @@ export class SageHrService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 403 || status === 404) {
         this.logger.warn(`Sage HR career site not found (HTTP ${status}) for ${careerSiteId}`);
-        return null;
+        throw err;
       }
       throw err;
     }

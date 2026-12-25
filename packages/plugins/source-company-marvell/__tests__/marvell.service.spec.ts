@@ -147,7 +147,7 @@ describe('MarvellService — Workday delegation (Spec 1736)', () => {
       const service = new MarvellService(registryWith());
       const result = await service.scrape({ siteType: [Site.MARVELL] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

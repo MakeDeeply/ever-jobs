@@ -106,9 +106,34 @@ export class CareerPlugService implements IScraper {
       // Primary: the /jobs index. Fall back to the careers landing page when the
       // index 302-redirects to a single role's application page (single-job
       // tenants) and yields no JobPosting items.
-      let jobs = await this.fetchJobs(client, host, CAREERPLUG_JOBS_PATH);
+      let firstErr: any = null;
+      let jobs: CareerPlugJob[] = [];
+      try {
+        jobs = await this.fetchJobs(client, host, CAREERPLUG_JOBS_PATH);
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status === 400 || status === 403 || status === 404) {
+          firstErr = err;
+        } else {
+          throw err;
+        }
+      }
       if (jobs.length === 0) {
-        jobs = await this.fetchJobs(client, host, CAREERPLUG_LANDING_PATH);
+        try {
+          jobs = await this.fetchJobs(client, host, CAREERPLUG_LANDING_PATH);
+        } catch (err: any) {
+          if (firstErr) {
+            const firstStatus = firstErr?.response?.status;
+            const fallbackStatus = err?.response?.status;
+            if (firstStatus === 403 && fallbackStatus !== 403) throw firstErr;
+            throw err;
+          }
+          const status = err?.response?.status;
+          if (!(status === 400 || status === 403 || status === 404)) throw err;
+        }
+      }
+      if (jobs.length === 0 && firstErr) {
+        throw firstErr;
       }
 
       this.collect(jobs, host, fallbackCompanyName, input.descriptionFormat, seen, jobPosts);
@@ -147,7 +172,7 @@ export class CareerPlugService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 403 || status === 404) {
         this.logger.warn(`CareerPlug tenant not found (HTTP ${status}) for ${host}`);
-        return [];
+        throw err;
       }
       throw err;
     }

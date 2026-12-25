@@ -147,7 +147,7 @@ describe('BlueOriginService — Workday delegation (Spec 1736)', () => {
       const service = new BlueOriginService(registryWith());
       const result = await service.scrape({ siteType: [Site.BLUE_ORIGIN] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

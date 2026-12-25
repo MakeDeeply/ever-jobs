@@ -147,7 +147,7 @@ describe('FiveRingsService — Greenhouse delegation (Spec 1737)', () => {
       const service = new FiveRingsService(registryWith());
       const result = await service.scrape({ siteType: [Site.FIVE_RINGS] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

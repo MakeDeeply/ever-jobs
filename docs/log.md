@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-12-25 — Spec 5176: `not_found` `ScrapeReason` & board-level 404/410 diagnostics
+
+### `ScrapeReason` `'not_found'` and swallowed board-level 404/410 fixes
+
+**Change:**
+- **API / Diagnostics breaking-behavior note:** Added `'not_found'` to `ScrapeReason` and `ACTIONABLE_SCRAPE_REASONS` (`packages/models`). `classifyScrapeError()` now maps HTTP `404`/`410` (both `response.status` and message text) and worded `not found` errors to `'not_found'` instead of `'bad_input'`, keeping `401`/`403`/`407` as `'blocked'` and other 4xx (`400`/`422`, missing parameters, egress blocks) as `'bad_input'`. Single-source caching remains restricted to `'ok'` and `'empty'`, so `'not_found'` is automatically excluded from cache and surfaced in `problemSources`.
+- **ATS plugins (`source-ats-*`):** Fixed 72 ATS plugins that swallowed board-level HTTP 404/410/4xx or vendor nonexistent-board stubs (GoHire `200 {}`, Paycom unavailable stub, Workstream `"Record does not exist"`, Oorwin `{ status: 404 }`, Ceipal non-JSON/`success: 0`, Dover unresolved slug, Softy 404/410 sitemap) into bare `empty` or `bad_input`. All return `JobResponseDto([], ScrapeDiagnostics)` rather than throwing out of `scrape()`, preserving per-ATS circuit-breaker isolation and leaving per-job detail-page 404 handling unchanged.
+- **Scaffolder & tests:** Updated `scripts/scaffold-ats-delegate-company-source.ts` and affected plugin/API/model unit specs to assert `'not_found'` on board-level 404/410.
+
+**Files:** `.specify/specs/5176-not-found-board-diagnostics/{spec,plan,tasks}.md`, `packages/models/src/dtos/scrape-diagnostics.dto.ts`, `packages/models/__tests__/scrape-diagnostics.spec.ts`, `apps/api/src/jobs/jobs.controller.ts`, `apps/api/src/jobs/__tests__/search-completeness.spec.ts`, `scripts/scaffold-ats-delegate-company-source.ts`, `scripts/__tests__/scaffold-ats-delegate-company-source.spec.ts`, `packages/plugins/source-ats-*`, affected `*.spec.ts`, `docs/index.md`, `docs/log.md`.
+
 ## 2026-12-24 — Company plugin parser updates (`comma_ai`, `xlight`, `iperionx`, `mara_inc`, `mundane_co`, `changrobotics_ai`)
 
 ### `source-ats-rippling` v2 JSON API migration, 404 detail circuit-breaker, and partial diagnostics

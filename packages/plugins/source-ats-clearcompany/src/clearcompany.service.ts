@@ -95,12 +95,30 @@ export class ClearCompanyService implements IScraper {
         // API-ShortName feed when it errors or comes back empty and a slug
         // is also known.
         this.logger.log(`Fetching ClearCompany jobs for site id: ${siteId}`);
-        const siteJobs = await this.fetchSiteJobs(client, siteId);
-        this.collectSite(siteJobs, input.descriptionFormat, companyName, seen, jobPosts);
+        let siteErr: unknown = null;
+        try {
+          const siteJobs = await this.fetchSiteJobs(client, siteId);
+          this.collectSite(siteJobs, input.descriptionFormat, companyName, seen, jobPosts);
+        } catch (err: any) {
+          const status = err?.response?.status;
+          if ((status === 400 || status === 404) && slug) {
+            siteErr = err;
+          } else {
+            throw err;
+          }
+        }
         if (jobPosts.length === 0 && slug) {
           this.logger.warn(`ClearCompany site feed empty for ${siteId}; falling back to slug feed`);
-          const jobs = await this.fetchJobs(client, slug);
-          this.collect(jobs, slug, companyName, input.descriptionFormat, seen, jobPosts);
+          try {
+            const jobs = await this.fetchJobs(client, slug);
+            this.collect(jobs, slug, companyName, input.descriptionFormat, seen, jobPosts);
+          } catch (err: any) {
+            const fallbackStatus = err?.response?.status;
+            if (fallbackStatus === 400 || fallbackStatus === 404) {
+              throw siteErr ?? err;
+            }
+            throw err;
+          }
         }
       } else {
         this.logger.log(`Fetching ClearCompany jobs for tenant: ${slug}`);
@@ -166,7 +184,7 @@ export class ClearCompanyService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 404) {
         this.logger.warn(`ClearCompany site "${siteId}" not found (HTTP ${status})`);
-        return [];
+        throw err;
       }
       throw err;
     }
@@ -190,7 +208,7 @@ export class ClearCompanyService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 404) {
         this.logger.warn(`ClearCompany tenant "${slug}" not found (HTTP ${status})`);
-        return [];
+        throw err;
       }
       throw err;
     }

@@ -147,7 +147,7 @@ describe('HumanaService — Workday delegation (Spec 1736)', () => {
       const service = new HumanaService(registryWith());
       const result = await service.scrape({ siteType: [Site.HUMANA] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

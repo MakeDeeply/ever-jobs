@@ -143,7 +143,7 @@ export class BizneoService implements IScraper {
 
     for (let page = 1; page <= BIZNEO_MAX_PAGES; page++) {
       const url = page === 1 ? base : `${base}?page=${page}`;
-      const html = await this.fetchHtml(client, url, host);
+      const html = await this.fetchHtml(client, url, host, page === 1);
       if (html == null) break;
 
       const parsed = this.parseBoard(html, host);
@@ -169,6 +169,7 @@ export class BizneoService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     url: string,
     host: string,
+    throwOn4xx = false,
   ): Promise<string | null> {
     try {
       const response = await client.get<string>(url, { responseType: 'text' });
@@ -177,6 +178,7 @@ export class BizneoService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Bizneo board not found (HTTP ${status}) for ${host}`);
+        if (throwOn4xx) throw err;
         return null;
       }
       // 5xx / network / DNS error — degrade gracefully rather than throwing.

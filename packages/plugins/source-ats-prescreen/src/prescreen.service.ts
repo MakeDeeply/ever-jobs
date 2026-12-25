@@ -181,7 +181,7 @@ export class PrescreenService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 403 || status === 404) {
         this.logger.warn(`Prescreen tenant not found (HTTP ${status}) for ${host}`);
-        return [];
+        throw err;
       }
       throw err;
     }

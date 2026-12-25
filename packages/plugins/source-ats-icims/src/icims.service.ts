@@ -111,7 +111,7 @@ export class IcimsService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`iCIMS board returned HTTP ${status} for ${subdomain}`);
-        return null;
+        throw err;
       }
       throw err;
     }

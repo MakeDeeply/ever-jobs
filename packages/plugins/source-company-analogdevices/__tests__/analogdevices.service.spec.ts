@@ -147,7 +147,7 @@ describe('AnalogDevicesService — Workday delegation (Spec 1736)', () => {
       const service = new AnalogDevicesService(registryWith());
       const result = await service.scrape({ siteType: [Site.ANALOG_DEVICES] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

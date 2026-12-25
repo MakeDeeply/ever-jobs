@@ -3,6 +3,7 @@ import { SourcePlugin } from '@ever-jobs/plugin';
 import { Injectable, Logger } from '@nestjs/common';
 import {
   classifyScrapeError,
+  ScrapeDiagnostics,
   IScraper,
   ScraperInputDto,
   JobResponseDto,
@@ -110,7 +111,10 @@ export class OorwinService implements IScraper {
       const firstResult = await this.fetchListPage(client, tenant, 1);
       if (!firstResult) {
         this.logger.warn(`Oorwin tenant not found or no jobs: ${tenant}`);
-        return new JobResponseDto([]);
+        return new JobResponseDto(
+          [],
+          new ScrapeDiagnostics('not_found', `Oorwin tenant "${tenant}" not found`),
+        );
       }
 
       const { items: firstItems, total, lastPage } = firstResult;
@@ -227,7 +231,7 @@ export class OorwinService implements IScraper {
       const status = err?.response?.status;
       if (status === 404 || status === 400) {
         this.logger.warn(`Oorwin tenant not found (HTTP ${status}) for "${tenant}"`);
-        return null;
+        throw err;
       }
       throw err;
     }

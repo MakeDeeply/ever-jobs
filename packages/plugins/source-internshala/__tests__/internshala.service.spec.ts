@@ -292,7 +292,7 @@ describe('InternshalaService — Spec 1706', () => {
       route({ [`${BASE}/jobs/keywords-python/`]: httpError(404) });
       const res = await scrape({ searchTerm: 'python', jobType: JobType.FULL_TIME, descriptionDepth: 'board' });
       expect(res.jobs).toEqual([]);
-      expect(res.diagnostics?.reason).toBe('bad_input');
+      expect(res.diagnostics?.reason).toBe('not_found');
     });
 
     it('never exceeds the page cap (10 per stream, or INTERNSHALA_MAX_PAGES)', async () => {

@@ -147,7 +147,7 @@ describe('WalmartService — Workday delegation (Spec 1736)', () => {
       const service = new WalmartService(registryWith());
       const result = await service.scrape({ siteType: [Site.WALMART] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

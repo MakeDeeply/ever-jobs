@@ -147,7 +147,7 @@ describe('SchonfeldService — Greenhouse delegation (Spec 1737)', () => {
       const service = new SchonfeldService(registryWith());
       const result = await service.scrape({ siteType: [Site.SCHONFELD] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

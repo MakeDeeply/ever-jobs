@@ -821,7 +821,7 @@ export class SoftyService implements IScraper {
           explicit
             ? undefined
             : new ScrapeDiagnostics(
-                'bad_input',
+                'not_found',
                 `Softy sitemap ${url} answered HTTP ${status}; not falling back to list pages ` +
                   `(${SOFTY_ENV.SITEMAP_FALLBACK}=missing allows it)`,
               ),

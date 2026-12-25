@@ -156,6 +156,7 @@ export class BrassRingService implements IScraper {
         const status = err?.response?.status;
         if (status && status >= 400 && status < 500) {
           this.logger.warn(`BrassRing matched-jobs not found (HTTP ${status}) for ${tenant.partnerId}:${tenant.siteId}`);
+          if (page === 1) throw err;
           break;
         }
         throw err;

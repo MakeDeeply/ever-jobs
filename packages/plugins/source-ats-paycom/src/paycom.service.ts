@@ -1,7 +1,9 @@
 import { SourcePlugin } from '@ever-jobs/plugin';
 
 import { Injectable, Logger } from '@nestjs/common';
-import { classifyScrapeError,
+import {
+  classifyScrapeError,
+  ScrapeDiagnostics,
   IScraper,
   ScraperInputDto,
   JobResponseDto,
@@ -115,7 +117,10 @@ export class PaycomService implements IScraper {
       const resolved = await this.fetchBoardWithToken(client, clientkey, input.companyUrl);
       if (!resolved) {
         this.logger.warn(`No Paycom sessionJWT found for clientkey ${clientkey}`);
-        return new JobResponseDto([]);
+        return new JobResponseDto(
+          [],
+          new ScrapeDiagnostics('not_found', `Paycom board unavailable or not found for ${clientkey}`),
+        );
       }
       const { boardOrigin, apiOrigin, token } = resolved;
       const auth = { Authorization: `Bearer ${token}` };
@@ -165,14 +170,26 @@ export class PaycomService implements IScraper {
       ? [explicitOrigin]
       : [PAYCOM_BOARD_ORIGIN, ...PAYCOM_FALLBACK_BOARD_ORIGINS];
 
+    let blockedErr: unknown = null;
     for (const boardOrigin of candidates) {
-      const board = await this.fetchBoard(client, paycomBoardUrl(clientkey, boardOrigin));
+      let board: string | null;
+      try {
+        board = await this.fetchBoard(client, paycomBoardUrl(clientkey, boardOrigin));
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status === 401 || status === 403 || status === 407) {
+          blockedErr ??= err;
+          continue;
+        }
+        throw err;
+      }
       const token = board ? this.extractToken(board) : null;
       if (board && token) {
         const apiOrigin = this.resolveApiOrigin(board, boardOrigin);
         return { boardOrigin, apiOrigin, token };
       }
     }
+    if (blockedErr) throw blockedErr;
     return null;
   }
 
@@ -237,6 +254,9 @@ export class PaycomService implements IScraper {
       return typeof response.data === 'string' ? response.data : null;
     } catch (err: any) {
       const status = err?.response?.status;
+      if (status === 401 || status === 403 || status === 407) {
+        throw err;
+      }
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Paycom board not found (HTTP ${status}) at ${url}`);
         return null;
@@ -300,7 +320,7 @@ export class PaycomService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Paycom search returned HTTP ${status}`);
-        return [];
+        throw err;
       }
       throw err;
     }

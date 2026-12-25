@@ -147,7 +147,7 @@ describe('AkunaCapitalService — Greenhouse delegation (Spec 1737)', () => {
       const service = new AkunaCapitalService(registryWith());
       const result = await service.scrape({ siteType: [Site.AKUNA_CAPITAL] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

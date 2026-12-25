@@ -166,12 +166,21 @@ export class TaleezService implements IScraper {
   ): Promise<TaleezJobLink[]> {
     const links: TaleezJobLink[] = [];
     const seen = new Set<string>();
+    let anySucceeded = false;
+    let lastHttpErr: unknown = null;
 
     for (const base of this.boardUrls(tenant)) {
       for (let page = 1; page <= TALEEZ_MAX_PAGES; page++) {
         const url = page === 1 ? base : `${base}${base.includes('?') ? '&' : '?'}page=${page}`;
-        const html = await this.fetchHtml(client, url, tenant);
+        let html: string | null;
+        try {
+          html = await this.fetchHtml(client, url, tenant, page === 1);
+        } catch (err: any) {
+          lastHttpErr = err;
+          break;
+        }
         if (html == null) break;
+        anySucceeded = true;
 
         let added = 0;
         for (const link of this.parseBoardLinks(html)) {
@@ -188,6 +197,10 @@ export class TaleezService implements IScraper {
       if (links.length > 0) break; // first board form that yields links wins
     }
 
+    if (!anySucceeded && lastHttpErr) {
+      throw lastHttpErr;
+    }
+
     return links;
   }
 
@@ -202,6 +215,7 @@ export class TaleezService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     url: string,
     tenant: string,
+    throwOn4xx = false,
   ): Promise<string | null> {
     try {
       const response = await client.get<string>(url, { responseType: 'text' });
@@ -210,6 +224,7 @@ export class TaleezService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Taleez page not found (HTTP ${status}) for ${tenant}: ${url}`);
+        if (throwOn4xx) throw err;
         return null;
       }
       this.logger.warn(`Taleez page fetch failed for ${tenant} (${url}): ${err?.message ?? err}`);

@@ -147,7 +147,7 @@ describe('HudsonRiverTradingService — Greenhouse delegation (Spec 1737)', () =
       const service = new HudsonRiverTradingService(registryWith());
       const result = await service.scrape({ siteType: [Site.HUDSON_RIVER_TRADING] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

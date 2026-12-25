@@ -147,7 +147,7 @@ describe('VaticLabsService — Greenhouse delegation (Spec 1737)', () => {
       const service = new VaticLabsService(registryWith());
       const result = await service.scrape({ siteType: [Site.VATIC_LABS] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

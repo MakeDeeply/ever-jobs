@@ -137,7 +137,7 @@ export class AvionteService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Avionté feed for build "${buildId}" not found (HTTP ${status})`);
-        return null;
+        throw err;
       }
       throw err;
     }

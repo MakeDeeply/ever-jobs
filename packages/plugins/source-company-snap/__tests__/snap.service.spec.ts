@@ -147,7 +147,7 @@ describe('SnapService — Workday delegation (Spec 1736)', () => {
       const service = new SnapService(registryWith());
       const result = await service.scrape({ siteType: [Site.SNAP] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

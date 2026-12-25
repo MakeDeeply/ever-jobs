@@ -182,7 +182,7 @@ export class RecruitCrmService implements IScraper {
         this.logger.warn(
           `Recruit CRM account not found (HTTP ${status}) for slug "${accountSlug}"`,
         );
-        return [];
+        throw err;
       }
       throw err;
     }

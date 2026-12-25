@@ -438,4 +438,26 @@ describe('PaycomService', () => {
       expect.anything(),
     );
   });
+
+  it('reports not_found when all Paycom board hosts return the unavailable stub', async () => {
+    mockGet.mockResolvedValue({
+      data: 'Job board does not exist or is unavailable at this time.',
+    });
+
+    const res = await service.scrape(input({ companySlug: CLIENTKEY, companyUrl: undefined }));
+
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).toBe('not_found');
+  });
+
+  it('reports blocked when the Paycom board returns HTTP 403', async () => {
+    mockGet.mockRejectedValue(
+      Object.assign(new Error('Forbidden'), { response: { status: 403 } }),
+    );
+
+    const res = await service.scrape(input({ companySlug: CLIENTKEY, companyUrl: undefined }));
+
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).toBe('blocked');
+  });
 });

@@ -147,7 +147,7 @@ describe('ImcService — Greenhouse delegation (Spec 1737)', () => {
       const service = new ImcService(registryWith());
       const result = await service.scrape({ siteType: [Site.IMC] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

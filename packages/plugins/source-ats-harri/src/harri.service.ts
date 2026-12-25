@@ -182,7 +182,7 @@ export class HarriService implements IScraper {
       const status = err?.response?.status;
       if (status === 404 || status === 410) {
         this.logger.warn(`Harri employer not found (HTTP ${status}) for ${employerSlug}`);
-        return [];
+        throw err;
       }
       throw err;
     }

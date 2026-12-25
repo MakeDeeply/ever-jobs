@@ -508,4 +508,26 @@ describe('DoverService DOVER_JOB_URL_STYLE', () => {
     expect(parseDoverJobUrlStyle(' board ')).toBe('board');
     expect(parseDoverJobUrlStyle('jobs')).toBeNull();
   });
+
+  it('reports not_found when no Dover careers page resolves (HTTP 404)', async () => {
+    mockGet.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 404'), { response: { status: 404 } }),
+    );
+
+    const res = await scrape('no-such-dover-slug');
+
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).toBe('not_found');
+  });
+
+  it('reports blocked when Dover careers page lookup returns HTTP 403', async () => {
+    mockGet.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 403'), { response: { status: 403 } }),
+    );
+
+    const res = await scrape('blocked-dover-slug');
+
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).toBe('blocked');
+  });
 });

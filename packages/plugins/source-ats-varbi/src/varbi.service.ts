@@ -157,7 +157,7 @@ export class VarbiService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Varbi tenant "${tenant}" not found (HTTP ${status})`);
-        return null;
+        throw err;
       }
       throw err;
     }

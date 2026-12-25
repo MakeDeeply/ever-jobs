@@ -176,9 +176,8 @@ describe('ClearCompanyService — per-site (widget) feed', () => {
     );
   });
 
-  it('treats an unknown site id as empty, not an error', async () => {
-    // siteId feed 404s; the fallback slug feed 400s on the same GUID-shaped
-    // "slug" — both are known-tenant-miss statuses and degrade to empty.
+  it('reports not_found for an unknown site id (HTTP 404)', async () => {
+    // siteId feed 404s — must surface not_found instead of degrading to empty.
     getMock.mockImplementation((url: string) => {
       const err: any = new Error('Not Found');
       err.response = { status: url.includes('careers-api.') ? 404 : 400 };
@@ -188,6 +187,6 @@ describe('ClearCompanyService — per-site (widget) feed', () => {
     const res = await service.scrape(new ScraperInputDto({ companySlug: SITE_ID }));
 
     expect(res.jobs).toHaveLength(0);
-    expect(res.diagnostics).toBeUndefined();
+    expect(res.diagnostics?.reason).toBe('not_found');
   });
 });

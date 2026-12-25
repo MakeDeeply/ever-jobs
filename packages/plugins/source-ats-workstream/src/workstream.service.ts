@@ -3,6 +3,7 @@ import { SourcePlugin } from '@ever-jobs/plugin';
 import { Injectable, Logger } from '@nestjs/common';
 import {
   classifyScrapeError,
+  ScrapeDiagnostics,
   IScraper,
   ScraperInputDto,
   JobResponseDto,
@@ -102,6 +103,12 @@ export class WorkstreamService implements IScraper {
       this.logger.log(`Fetching Workstream positions listing for: ${companyPath}`);
 
       const listJobs = await this.fetchPositionsList(client, companyPath);
+      if (!listJobs) {
+        return new JobResponseDto(
+          [],
+          new ScrapeDiagnostics('not_found', `Workstream board "${companyPath}" does not exist`),
+        );
+      }
       if (listJobs.length === 0) {
         this.logger.log(`Workstream: no positions found for ${companyPath}`);
         return new JobResponseDto([]);
@@ -170,19 +177,23 @@ export class WorkstreamService implements IScraper {
   private async fetchPositionsList(
     client: ReturnType<typeof createHttpClient>,
     companyPath: string,
-  ): Promise<WorkstreamListJob[]> {
+  ): Promise<WorkstreamListJob[] | null> {
     const path = WORKSTREAM_POSITIONS_PATH_TEMPLATE.replace('{companyPath}', companyPath);
     const url = `${WORKSTREAM_HOST}${path}`;
 
     try {
       const response = await client.get<string>(url);
       const html: string = typeof response.data === 'string' ? response.data : '';
+      if (html.includes('Record does not exist')) {
+        this.logger.warn(`Workstream company does not exist for ${companyPath}`);
+        return null;
+      }
       return this.parseJobLinks(html, companyPath);
     } catch (err: any) {
       const status = err?.response?.status;
       if (status === 404 || status === 410) {
         this.logger.warn(`Workstream company not found (HTTP ${status}) for ${companyPath}`);
-        return [];
+        throw err;
       }
       throw err;
     }

@@ -140,7 +140,7 @@ export class TraffitService implements IScraper {
           `Traffit tenant feed unavailable for ${host}` +
             (status ? ` (HTTP ${status})` : ` (${err?.code ?? err?.message ?? 'network error'})`),
         );
-        return null;
+        throw err;
       }
       throw err;
     }

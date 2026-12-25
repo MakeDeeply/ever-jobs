@@ -119,7 +119,7 @@ export class DvinciService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 403 || status === 404 || status === 422) {
         this.logger.warn(`d.vinci tenant "${slug}" not available (HTTP ${status})`);
-        return [];
+        throw err;
       }
       throw err;
     }

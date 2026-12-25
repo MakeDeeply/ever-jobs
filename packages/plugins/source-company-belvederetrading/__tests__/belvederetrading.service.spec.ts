@@ -147,7 +147,7 @@ describe('BelvedereTradingService — Lever delegation (Spec 1737)', () => {
       const service = new BelvedereTradingService(registryWith());
       const result = await service.scrape({ siteType: [Site.BELVEDERE_TRADING] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

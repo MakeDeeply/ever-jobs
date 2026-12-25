@@ -3,6 +3,7 @@ import { SourcePlugin } from '@ever-jobs/plugin';
 import { Injectable, Logger } from '@nestjs/common';
 import {
   classifyScrapeError,
+  ScrapeDiagnostics,
   IScraper,
   ScraperInputDto,
   JobResponseDto,
@@ -97,7 +98,10 @@ export class CatsoneService implements IScraper {
       const portalPath = tenant.portalPath ?? (await this.discoverPortalPath(client, tenant.host));
       if (!portalPath) {
         this.logger.warn(`No portal found for CATS tenant: ${tenant.host}`);
-        return new JobResponseDto([]);
+        return new JobResponseDto(
+          [],
+          new ScrapeDiagnostics('not_found', `CATS portal not found for ${tenant.host}`),
+        );
       }
 
       // Step 2 — collect job stubs from listing pages.
@@ -123,6 +127,7 @@ export class CatsoneService implements IScraper {
           } else {
             this.logger.warn(`CATS listing fetch failed (${listingUrl}): ${err.message}`);
           }
+          if (page === 1) throw err;
           break;
         }
 

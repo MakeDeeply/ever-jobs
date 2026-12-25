@@ -147,7 +147,7 @@ describe('ComcastService — Workday delegation (Spec 1736)', () => {
       const service = new ComcastService(registryWith());
       const result = await service.scrape({ siteType: [Site.COMCAST] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

@@ -163,10 +163,22 @@ describe('IcimsService', () => {
     expect(mockGet).not.toHaveBeenCalled();
   });
 
-  it('degrades to [] on an unknown tenant (HTTP 404)', async () => {
-    mockGet.mockRejectedValue({ response: { status: 404 } });
-    const jobs = (await new IcimsService().scrape(input())).jobs;
-    expect(jobs).toEqual([]);
+  it('reports not_found on an unknown tenant (HTTP 404)', async () => {
+    mockGet.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 404'), { response: { status: 404 } }),
+    );
+    const res = await new IcimsService().scrape(input());
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).toBe('not_found');
+  });
+
+  it('reports blocked on HTTP 403', async () => {
+    mockGet.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 403'), { response: { status: 403 } }),
+    );
+    const res = await new IcimsService().scrape(input());
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).toBe('blocked');
   });
 
   it('falls back to a title-cased subdomain when the board has no company title', async () => {

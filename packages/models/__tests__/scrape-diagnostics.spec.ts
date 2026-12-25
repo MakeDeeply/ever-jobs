@@ -101,15 +101,33 @@ describe('diagnostics DTOs (Spec 5082)', () => {
    * resolves is the single most likely failure across the scaffolded company
    * catalogue, and `unknown` told an operator nothing about it.
    */
-  describe('4xx responses (Spec 1680)', () => {
+  describe('4xx responses (Spec 1680 / Spec 5176)', () => {
     it.each([
       ['404 Not Found', 'Request failed with status code 404'],
       ['410 Gone', 'Request failed with status code 410'],
+      ['a worded not-found', 'Board not found for slug acme'],
+    ])('classifies %s as not_found', (_label, message) => {
+      expect(classifyScrapeError(new Error(message)).reason).toBe('not_found');
+    });
+
+    it.each([
       ['400 Bad Request', 'Request failed with status code 400'],
       ['422 Unprocessable', 'Request failed with status code 422'],
-      ['a worded not-found', 'Board not found for slug acme'],
     ])('classifies %s as bad_input', (_label, message) => {
       expect(classifyScrapeError(new Error(message)).reason).toBe('bad_input');
+    });
+
+    it.each([
+      [404, 'not_found'],
+      [410, 'not_found'],
+      [403, 'blocked'],
+      [401, 'blocked'],
+      [400, 'bad_input'],
+      [429, 'fetch_error'],
+      [503, 'fetch_error'],
+    ])('classifies response.status %i as %s even without status text', (status, expected) => {
+      const err = Object.assign(new Error('HTTP error'), { response: { status } });
+      expect(classifyScrapeError(err).reason).toBe(expected);
     });
 
     it.each([
@@ -133,7 +151,7 @@ describe('diagnostics DTOs (Spec 5082)', () => {
 
     it('preserves the real message in detail', () => {
       const d = classifyScrapeError(new Error('Request failed with status code 404'));
-      expect(d.reason).toBe('bad_input');
+      expect(d.reason).toBe('not_found');
       expect(d.detail).toContain('404');
     });
   });

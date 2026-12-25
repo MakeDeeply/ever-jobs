@@ -866,7 +866,7 @@ describe('JobsByLevelService — Spec 1693', () => {
       const { jobs, diagnostics } = await scrape();
       expect(mockGet).toHaveBeenCalledTimes(1);
       expect(jobs).toEqual([]);
-      expect(diagnostics?.reason).toBe('bad_input');
+      expect(diagnostics?.reason).toBe('not_found');
       expect(diagnostics?.detail).toContain('404');
     });
 

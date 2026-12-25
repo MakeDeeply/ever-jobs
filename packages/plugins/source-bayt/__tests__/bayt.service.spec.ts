@@ -382,7 +382,7 @@ describe('BaytService (Spec 1710)', () => {
     it('classifies any other error with the shared classifier', async () => {
       routePages({ 1: httpError(404) });
       const res = await service.scrape(input({ country: Country.MOROCCO }));
-      expect(res.diagnostics?.reason).toBe('bad_input');
+      expect(res.diagnostics?.reason).toBe('not_found');
     });
 
     it('returns no diagnostic for a genuinely empty board', async () => {

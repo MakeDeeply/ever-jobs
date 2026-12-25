@@ -192,7 +192,7 @@ export class PCRecruiterService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 403 || status === 404 || status === 410) {
         this.logger.warn(`PCRecruiter board not found (HTTP ${status}) for ${boardUrl}`);
-        return null;
+        throw err;
       }
       throw err;
     }
