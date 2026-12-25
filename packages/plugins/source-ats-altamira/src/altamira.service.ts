@@ -153,7 +153,7 @@ export class AltamiraService implements IScraper {
 
     for (let page = 1; page <= ALTAMIRA_MAX_PAGES; page++) {
       const url = page === 1 ? base : `${base}?PagerAnnunci=${page}`;
-      const html = await this.fetchHtml(client, url, origin);
+      const html = await this.fetchHtml(client, url, origin, page === 1);
       if (html == null) break;
 
       const parsed = this.parseIndex(html, origin);
@@ -179,6 +179,7 @@ export class AltamiraService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     url: string,
     origin: string,
+    throwOn4xx = false,
   ): Promise<string | null> {
     try {
       const response = await client.get<string>(url, { responseType: 'text' });
@@ -187,7 +188,8 @@ export class AltamiraService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Altamira board not found (HTTP ${status}) for ${origin}`);
-        throw err;
+        if (throwOn4xx) throw err;
+        return null;
       }
       // 5xx / network / DNS error — degrade gracefully rather than throwing.
       this.logger.warn(`Altamira board fetch failed for ${origin}: ${err?.message ?? err}`);

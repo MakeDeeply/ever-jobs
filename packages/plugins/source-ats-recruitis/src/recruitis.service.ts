@@ -168,7 +168,7 @@ export class RecruitisService implements IScraper {
           companyName,
           input.descriptionFormat,
         );
-        return new JobResponseDto(jobPosts.slice(0, resultsWanted));
+        return new JobResponseDto(jobPosts.slice(0, resultsWanted), classifyScrapeError(err));
       } catch {
         return new JobResponseDto([], classifyScrapeError(err));
       }

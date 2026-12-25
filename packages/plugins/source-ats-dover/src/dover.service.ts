@@ -172,16 +172,36 @@ export class DoverService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     token: string,
   ): Promise<DoverCareersPage | null> {
+    let blockedErr: unknown = null;
     if (DOVER_UUID_REGEX.test(token)) {
       const url = DOVER_CAREERS_PAGE_API_TEMPLATE.replace('{id}', encodeURIComponent(token));
-      const page = await this.fetchCareersPage(client, url);
-      if (page?.id) return page;
+      try {
+        const page = await this.fetchCareersPage(client, url);
+        if (page?.id) return page;
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status === 401 || status === 403 || status === 407) {
+          blockedErr ??= err;
+        } else {
+          throw err;
+        }
+      }
     }
     for (const variant of this.slugVariants(token)) {
       const url = DOVER_SLUG_API_TEMPLATE.replace('{slug}', encodeURIComponent(variant));
-      const page = await this.fetchCareersPage(client, url);
-      if (page?.id) return page;
+      try {
+        const page = await this.fetchCareersPage(client, url);
+        if (page?.id) return page;
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status === 401 || status === 403 || status === 407) {
+          blockedErr ??= err;
+        } else {
+          throw err;
+        }
+      }
     }
+    if (blockedErr) throw blockedErr;
     return null;
   }
 

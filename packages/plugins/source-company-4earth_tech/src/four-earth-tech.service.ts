@@ -158,7 +158,8 @@ export class FourEarthTechService implements IScraper {
         src = String(moduleRes.data ?? '');
       } catch (error: unknown) {
         const diag = classifyScrapeError(error);
-        const moduleReason: ScrapeReason = diag.reason === 'bad_input' ? 'fetch_error' : diag.reason;
+        const moduleReason: ScrapeReason =
+          diag.reason === 'bad_input' || diag.reason === 'not_found' ? 'fetch_error' : diag.reason;
         failureReason ??= moduleReason;
         issues.push(`${moduleLabel} fetch failed (${moduleReason})`);
         continue;

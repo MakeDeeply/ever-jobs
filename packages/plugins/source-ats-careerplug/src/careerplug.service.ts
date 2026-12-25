@@ -106,9 +106,26 @@ export class CareerPlugService implements IScraper {
       // Primary: the /jobs index. Fall back to the careers landing page when the
       // index 302-redirects to a single role's application page (single-job
       // tenants) and yields no JobPosting items.
-      let jobs = await this.fetchJobs(client, host, CAREERPLUG_JOBS_PATH);
+      let firstErr: unknown = null;
+      let jobs: CareerPlugJob[] = [];
+      try {
+        jobs = await this.fetchJobs(client, host, CAREERPLUG_JOBS_PATH);
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status === 400 || status === 403 || status === 404) {
+          firstErr = err;
+        } else {
+          throw err;
+        }
+      }
       if (jobs.length === 0) {
-        jobs = await this.fetchJobs(client, host, CAREERPLUG_LANDING_PATH);
+        try {
+          jobs = await this.fetchJobs(client, host, CAREERPLUG_LANDING_PATH);
+        } catch (err: any) {
+          if (firstErr) throw err;
+          const status = err?.response?.status;
+          if (!(status === 400 || status === 403 || status === 404)) throw err;
+        }
       }
 
       this.collect(jobs, host, fallbackCompanyName, input.descriptionFormat, seen, jobPosts);

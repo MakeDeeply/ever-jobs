@@ -169,7 +169,7 @@ export class HireserveService implements IScraper {
 
     for (let page = 1; page <= HIRESERVE_MAX_PAGES; page++) {
       const url = page === 1 ? base : `${base}&p_page=${page}`;
-      const html = await this.fetchHtml(client, url, target);
+      const html = await this.fetchHtml(client, url, target, page === 1);
       if (html == null) break;
 
       const parsed = this.parseListing(html, target);
@@ -195,6 +195,7 @@ export class HireserveService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     url: string,
     target: HireserveTarget,
+    throwOn4xx = false,
   ): Promise<string | null> {
     try {
       const response = await client.get<string>(url, { responseType: 'text' });
@@ -203,7 +204,8 @@ export class HireserveService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Hireserve portal not found (HTTP ${status}) for ${target.origin}`);
-        throw err;
+        if (throwOn4xx) throw err;
+        return null;
       }
       // 5xx / network / DNS error — degrade gracefully rather than throwing.
       this.logger.warn(`Hireserve fetch failed for ${target.origin}: ${err?.message ?? err}`);

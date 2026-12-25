@@ -121,7 +121,7 @@ export class PolymerService implements IScraper {
     const maxPages = Math.max(1, Math.ceil(resultsWanted / POLYMER_PAGE_SIZE) + 1);
 
     for (let i = 0; i < maxPages; i++) {
-      const { items, isLast } = await this.fetchPage(client, slug, page);
+      const { items, isLast } = await this.fetchPage(client, slug, page, i === 0);
       rows.push(...items);
       if (rows.length >= resultsWanted) break;
       if (isLast || items.length === 0) break;
@@ -135,6 +135,7 @@ export class PolymerService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     slug: string,
     page: number,
+    throwOn4xx = false,
   ): Promise<{ items: PolymerJob[]; isLast: boolean }> {
     const base = `${POLYMER_HOST}${POLYMER_JOBS_PATH_TEMPLATE.replace(
       '{slug}',
@@ -156,7 +157,8 @@ export class PolymerService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 404) {
         this.logger.warn(`Polymer tenant "${slug}" not found (HTTP ${status})`);
-        throw err;
+        if (throwOn4xx) throw err;
+        return { items: [], isLast: true };
       }
       throw err;
     }

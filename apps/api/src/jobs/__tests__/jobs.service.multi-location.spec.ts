@@ -383,7 +383,7 @@ describe('JobsService — multi-location search (Spec 1700)', () => {
 
       expect(notFound.scrape).toHaveBeenCalledTimes(2);
       expect(serverError.scrape).toHaveBeenCalledTimes(2);
-      expect(rowsFor(out.perSource, Site.THEMUSE).map((r) => r.reason)).toEqual(['bad_input', 'bad_input']);
+      expect(rowsFor(out.perSource, Site.THEMUSE).map((r) => r.reason)).toEqual(['not_found', 'not_found']);
     });
 
     it('an open circuit breaker gives one circuit_open row, then not-attempted rows', async () => {

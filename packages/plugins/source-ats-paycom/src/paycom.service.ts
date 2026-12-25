@@ -170,14 +170,26 @@ export class PaycomService implements IScraper {
       ? [explicitOrigin]
       : [PAYCOM_BOARD_ORIGIN, ...PAYCOM_FALLBACK_BOARD_ORIGINS];
 
+    let blockedErr: unknown = null;
     for (const boardOrigin of candidates) {
-      const board = await this.fetchBoard(client, paycomBoardUrl(clientkey, boardOrigin));
+      let board: string | null;
+      try {
+        board = await this.fetchBoard(client, paycomBoardUrl(clientkey, boardOrigin));
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status === 401 || status === 403 || status === 407) {
+          blockedErr ??= err;
+          continue;
+        }
+        throw err;
+      }
       const token = board ? this.extractToken(board) : null;
       if (board && token) {
         const apiOrigin = this.resolveApiOrigin(board, boardOrigin);
         return { boardOrigin, apiOrigin, token };
       }
     }
+    if (blockedErr) throw blockedErr;
     return null;
   }
 
