@@ -204,7 +204,7 @@ export const BACKENDS: Record<string, BackendSpec> = {
     inputField: 'companySlug',
     atsIdPrefix: (slug) => `wd-${parseWorkdaySlug(slug).tenant}-`,
     boardUrl: (slug) => `${workdayHost(slug)}/${parseWorkdaySlug(slug).site}`,
-    notFoundReason: 'bad_input',
+    notFoundReason: 'not_found',
     // Board-level since Spec 1736 T13: the adapter names every posting by its
     // tenant, enriched or not, and the plugin always re-stamps the display name.
     perPostingCompanyName: false,
@@ -253,7 +253,7 @@ export const BACKENDS: Record<string, BackendSpec> = {
     inputField: 'companySlug',
     atsIdPrefix: () => 'gh-',
     boardUrl: (slug) => `https://job-boards.greenhouse.io/${slug}`,
-    notFoundReason: 'bad_input',
+    notFoundReason: 'not_found',
     fixture(d, board) {
       const jobs = board.listings.map((l) => ({
         id: /^\d+$/.test(l.id) ? Number(l.id) : l.id,
@@ -281,7 +281,7 @@ export const BACKENDS: Record<string, BackendSpec> = {
     inputField: 'companySlug',
     atsIdPrefix: () => 'lever-',
     boardUrl: (slug) => `https://jobs.lever.co/${slug}`,
-    notFoundReason: 'bad_input',
+    notFoundReason: 'not_found',
     fixture(d, board) {
       const postings = board.listings.map((l) => ({
         id: l.id,
@@ -311,7 +311,7 @@ export const BACKENDS: Record<string, BackendSpec> = {
     inputField: 'companySlug',
     atsIdPrefix: () => 'ashby-',
     boardUrl: (slug) => `https://jobs.ashbyhq.com/${slug}`,
-    notFoundReason: 'bad_input',
+    notFoundReason: 'not_found',
     fixture(d, board) {
       const jobs = board.listings.map((l) => ({
         id: l.id,
@@ -340,7 +340,7 @@ export const BACKENDS: Record<string, BackendSpec> = {
     inputField: 'companySlug',
     atsIdPrefix: () => 'sr-',
     boardUrl: (slug) => `https://jobs.smartrecruiters.com/${slug}`,
-    notFoundReason: 'bad_input',
+    notFoundReason: 'not_found',
     fixture(d, board) {
       const content = board.listings.map((l) => ({
         id: l.id,

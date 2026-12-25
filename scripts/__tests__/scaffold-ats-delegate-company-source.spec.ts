@@ -395,7 +395,7 @@ describe('testFile', () => {
     expect(testFile(multi)).toContain("describe('multiple boards'");
     expect(testFile(single)).not.toContain("describe('multiple boards'");
     expect(testFile(single)).toContain("import { WorkdayService } from '@ever-jobs/source-ats-workday';");
-    expect(testFile(single)).toContain("expect(result.diagnostics?.reason).toBe('bad_input');");
+    expect(testFile(single)).toContain("expect(result.diagnostics?.reason).toBe('not_found');");
   });
 
   it('does not assert a 404 reason for iCIMS, which degrades to a bare empty result', () => {
@@ -403,7 +403,7 @@ describe('testFile', () => {
       [seed({ key: 'acmeic', enumKey: 'ACMEIC', className: 'AcmeIc', boards: [{ backend: 'icims', slug: 'careers-acme' }] })],
       VERIFICATION,
     );
-    expect(testFile(ic)).not.toContain("toBe('bad_input')");
+    expect(testFile(ic)).not.toContain("toBe('not_found')");
     expect(BACKENDS.icims.notFoundReason).toBeNull();
   });
 

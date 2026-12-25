@@ -14,6 +14,13 @@ export type ScrapeReason =
   | 'browser_unavailable'
   | 'fetch_error'
   | 'timeout'
+  /**
+   * The board or endpoint returned HTTP 404/410 (or an explicit vendor
+   * nonexistent-board stub), indicating the slug or URL no longer resolves to
+   * an active board. Distinct from `bad_input` (invalid caller parameters or
+   * egress refusals) and `empty` (a live board with zero openings).
+   */
+  | 'not_found'
   | 'bad_input'
   /** The breaker was open, so the source was deliberately not called at all. */
   | 'circuit_open'
@@ -76,6 +83,7 @@ export const ACTIONABLE_SCRAPE_REASONS: readonly ScrapeReason[] = [
   'browser_unavailable',
   'fetch_error',
   'timeout',
+  'not_found',
   'bad_input',
   'circuit_open',
   'partial',
@@ -245,6 +253,27 @@ export function classifyScrapeError(err: unknown): ScrapeDiagnostics {
   if (/timeout|timed out|deadline exceeded|etimedout|esockettimedout/.test(m)) {
     return new ScrapeDiagnostics('timeout', detail);
   }
+
+  const httpStatus =
+    err && typeof err === 'object'
+      ? (err as { response?: { status?: unknown }; status?: unknown }).response?.status ??
+        (err as { status?: unknown }).status
+      : undefined;
+  if (typeof httpStatus === 'number' && Number.isFinite(httpStatus)) {
+    if (httpStatus === 401 || httpStatus === 403 || httpStatus === 407) {
+      return new ScrapeDiagnostics('blocked', detail ?? `HTTP ${httpStatus}`);
+    }
+    if (httpStatus === 404 || httpStatus === 410) {
+      return new ScrapeDiagnostics('not_found', detail ?? `HTTP ${httpStatus}`);
+    }
+    if (httpStatus === 429 || (httpStatus >= 500 && httpStatus < 600)) {
+      return new ScrapeDiagnostics('fetch_error', detail ?? `HTTP ${httpStatus}`);
+    }
+    if (httpStatus >= 400 && httpStatus < 500) {
+      return new ScrapeDiagnostics('bad_input', detail ?? `HTTP ${httpStatus}`);
+    }
+  }
+
   if (
     /\b403\b|\b401\b|\b407\b|unauthorized|forbidden|cloudflare|just a moment|captcha|access denied|blocked|challenge/.test(
       m,
@@ -259,12 +288,13 @@ export function classifyScrapeError(err: unknown): ScrapeDiagnostics {
   ) {
     return new ScrapeDiagnostics('fetch_error', detail);
   }
-  // Any remaining 4xx. 403/401/407 are `blocked` and 429 is `fetch_error`
-  // above, so this is 404/410/400/422 and friends: the request was wrong for
-  // this board, almost always a slug that no longer resolves. Without this a
-  // 404 fell through to `unknown` - and a dead board is the single most likely
-  // failure across the scaffolded company catalogue.
-  if (/\b4\d\d\b|not found/.test(m)) {
+  // 404/410 and explicit "not found" errors indicate a nonexistent or retired
+  // board rather than malformed caller input (Spec 5176).
+  if (/\b(?:404|410)\b|not found/.test(m)) {
+    return new ScrapeDiagnostics('not_found', detail);
+  }
+  // Remaining 4xx (e.g. 400, 422): invalid request parameters.
+  if (/\b4\d\d\b/.test(m)) {
     return new ScrapeDiagnostics('bad_input', detail);
   }
   return new ScrapeDiagnostics('unknown', detail);
