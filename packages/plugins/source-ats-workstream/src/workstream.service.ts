@@ -162,7 +162,7 @@ export class WorkstreamService implements IScraper {
           }
         }
 
-        if (i + WORKSTREAM_MAX_CONCURRENCY < toFetch.length) {
+        if (i + WORKSTREAM_MAX_CONCURRENCY < Math.min(toFetch.length, detailBudget)) {
           await randomSleep(WORKSTREAM_REQUEST_DELAY_MS, WORKSTREAM_REQUEST_DELAY_MS * 2);
         }
       }

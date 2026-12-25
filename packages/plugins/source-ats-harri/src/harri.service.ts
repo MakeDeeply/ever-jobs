@@ -155,7 +155,7 @@ export class HarriService implements IScraper {
           }
         }
 
-        if (i + HARRI_MAX_CONCURRENCY < toFetch.length) {
+        if (i + HARRI_MAX_CONCURRENCY < Math.min(toFetch.length, detailBudget)) {
           await randomSleep(HARRI_REQUEST_DELAY_MS, HARRI_REQUEST_DELAY_MS * 2);
         }
       }
