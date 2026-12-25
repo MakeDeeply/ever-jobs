@@ -11,6 +11,7 @@ import {
   CrawlPolicyDto,
   DatePostedBasis,
   DatePostedPrecision,
+  DESCRIPTION_DEPTHS,
   DescriptionFormat,
   ExclusionPreset,
   MAX_CRAWL_RETRIES,
@@ -270,6 +271,17 @@ export class SearchJobsInput {
     message: `descriptionFormat must be one of: ${GQL_DESCRIPTION_FORMATS.join(', ')}`,
   })
   descriptionFormat?: string;
+
+  @Field({
+    nullable: true,
+    description:
+      'Per-job detail-page fetch budget (Spec 5177): board, detail-25, or detail-all. Omit to keep each source default.',
+  })
+  @IsOptional()
+  @IsIn(DESCRIPTION_DEPTHS, {
+    message: `descriptionDepth must be one of: ${DESCRIPTION_DEPTHS.join(', ')}`,
+  })
+  descriptionDepth?: string;
 
   @Field({
     nullable: true,

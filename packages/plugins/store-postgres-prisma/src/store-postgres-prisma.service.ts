@@ -420,7 +420,9 @@ export class PostgresPrismaJobStore implements IJobStore, IJobObservationStore {
         title: row.title,
         company: row.company,
         location: row.location,
-        description: row.description,
+        ...(row.description != null && row.description.trim() !== ''
+          ? { description: row.description }
+          : {}),
         url: row.url,
         mergedAt: row.mergedAt,
         fields: row.fields,
@@ -712,7 +714,11 @@ WITH incoming AS (
     "title" = EXCLUDED."title",
     "company" = EXCLUDED."company",
     "location" = EXCLUDED."location",
-    "description" = EXCLUDED."description",
+    "description" = CASE
+      WHEN EXCLUDED."description" IS NOT NULL AND BTRIM(EXCLUDED."description") <> ''
+      THEN EXCLUDED."description"
+      ELSE "canonical_job"."description"
+    END,
     "url" = EXCLUDED."url",
     "merged_at" = EXCLUDED."merged_at",
     "fields_json" = EXCLUDED."fields_json",

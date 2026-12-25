@@ -159,6 +159,8 @@ export class JobsResolver {
       };
       // Spec 1700 — only when supplied, so the service sees the legacy input otherwise.
       if (input.locations != null) scraperInput.locations = input.locations;
+      // Spec 5177 — forward descriptionDepth only when explicitly supplied.
+      if (input.descriptionDepth != null) scraperInput.descriptionDepth = input.descriptionDepth;
       // Spec 1690 §5.2 — per-request crawl policy. Only set fields are
       // forwarded (GraphQL `null` = not set), and only when there is one.
       const crawl = toCrawlPolicyDto(input.crawl);

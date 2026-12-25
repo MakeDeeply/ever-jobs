@@ -477,4 +477,41 @@ describe('SqliteDrizzleJobStore — list-mode scale (Spec 1722 / FR-15)', () => 
       store.close();
     }
   });
+
+  it('preserves stored description when a subsequent board-only upsert supplies undefined, empty, or whitespace (Spec 5177)', async () => {
+    const store = new SqliteDrizzleJobStore({ databaseUrl: ':memory:' });
+    try {
+      const base = {
+        canonicalJobId: 'desc-keep-1',
+        title: 'Staff Engineer',
+        company: 'Acme',
+        location: 'Remote',
+        url: 'https://example.com/1',
+        sources: [],
+        fields: {},
+        mergedAt: '2026-01-01T00:00:00.000Z',
+      };
+
+      await store.upsert({ ...base, description: 'Full stored description.' });
+
+      // Single-row upsert with missing/empty/whitespace description keeps stored text.
+      await store.upsert({ ...base, title: 'Staff Engineer (v2)', description: undefined });
+      expect((await store.getById('desc-keep-1'))?.description).toBe('Full stored description.');
+      expect((await store.getById('desc-keep-1'))?.title).toBe('Staff Engineer (v2)');
+
+      await store.upsert({ ...base, description: '' });
+      expect((await store.getById('desc-keep-1'))?.description).toBe('Full stored description.');
+
+      // Batch upsertMany with missing/whitespace description also keeps stored text.
+      await store.upsertMany([{ ...base, title: 'Staff Engineer (v3)', description: '   ' }]);
+      expect((await store.getById('desc-keep-1'))?.description).toBe('Full stored description.');
+      expect((await store.getById('desc-keep-1'))?.title).toBe('Staff Engineer (v3)');
+
+      // Non-empty incoming description still updates the stored value.
+      await store.upsertMany([{ ...base, description: 'Updated full description.' }]);
+      expect((await store.getById('desc-keep-1'))?.description).toBe('Updated full description.');
+    } finally {
+      store.close();
+    }
+  });
 });

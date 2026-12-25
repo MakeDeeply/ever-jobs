@@ -27,6 +27,11 @@ export const DEFAULT_MAX_SEARCH_LOCATIONS = 10;
 /** Longest accepted single `locations` entry, in characters (Spec 1700). */
 export const MAX_SEARCH_LOCATION_LENGTH = 200;
 
+/** Valid values for `ScraperInputDto.descriptionDepth` (Spec 5177). */
+export const DESCRIPTION_DEPTHS = ['board', 'detail-25', 'detail-all'] as const;
+
+export type DescriptionDepth = (typeof DESCRIPTION_DEPTHS)[number];
+
 /** Most terms accepted per exclusion list (Spec 1700). */
 export const MAX_EXCLUSION_TERMS = 50;
 
@@ -262,14 +267,15 @@ export class ScraperInputDto {
   siteNumber?: string;
 
   @ApiPropertyOptional({
-    enum: ['board', 'detail-25', 'detail-all'],
+    enum: DESCRIPTION_DEPTHS,
     description:
-      'Tesla per-job description fetch budget (Spec 013 / Q-031 / FR-11). `board` skips per-job GETs (descriptions remain empty); `detail-25` (default) caps follow-ups at 25 to honour NFR-2; `detail-all` fetches every job (multi-hour cost — opt-in only). Also honoured by Softy (Spec 1691), where unset means every wanted offer and `board` also selects listing discovery under `crawl.discovery=auto`.',
-    default: 'detail-25',
+      'Per-job detail-page fetch budget (Spec 5177). `board` skips per-job detail requests (keeps listing fields and any listing-provided descriptions); `detail-25` caps detail fetches at 25; `detail-all` fetches every job up to the plugin safety cap. When unset, each plugin keeps its existing default.',
   })
   @IsOptional()
-  @IsString()
-  descriptionDepth?: 'board' | 'detail-25' | 'detail-all';
+  @IsIn(DESCRIPTION_DEPTHS, {
+    message: `descriptionDepth must be one of: ${DESCRIPTION_DEPTHS.join(', ')}`,
+  })
+  descriptionDepth?: DescriptionDepth;
 
   @ApiPropertyOptional({ description: 'Number of retries for failed requests. Maps to crawl.retries when sent (Spec 1690).', default: 3 })
   @IsOptional()

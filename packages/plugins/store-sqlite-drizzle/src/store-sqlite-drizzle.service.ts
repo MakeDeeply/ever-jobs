@@ -283,7 +283,9 @@ export class SqliteDrizzleJobStore implements IJobStore, IJobObservationStore {
           title: row.title,
           company: row.company,
           location: row.location,
-          description: row.description,
+          ...(row.description != null && row.description.trim() !== ''
+            ? { description: row.description }
+            : {}),
           url: row.url,
           mergedAt: row.mergedAt,
           fieldsJson: row.fieldsJson,
@@ -530,7 +532,11 @@ export class SqliteDrizzleJobStore implements IJobStore, IJobObservationStore {
              title = excluded.title,
              company = excluded.company,
              location = excluded.location,
-             description = excluded.description,
+             description = CASE
+               WHEN excluded.description IS NOT NULL AND TRIM(excluded.description) <> ''
+               THEN excluded.description
+               ELSE canonical_job.description
+             END,
              url = excluded.url,
              merged_at = excluded.merged_at,
              fields_json = excluded.fields_json,

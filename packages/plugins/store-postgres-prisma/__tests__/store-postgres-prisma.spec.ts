@@ -958,3 +958,47 @@ function makeFakePrismaClient(): PrismaJobsClient {
     $disconnect: jest.fn().mockResolvedValue(undefined),
   };
 }
+
+describe('PostgresPrismaJobStore — description overwrite protection (Spec 5177)', () => {
+  it('omits description from single-row upsert update when incoming description is empty/missing', async () => {
+    const fake = makeFakePrismaClient();
+    const store = new PostgresPrismaJobStore({ client: fake });
+
+    await store.upsert({
+      canonicalJobId: 'pg-1',
+      title: 'Engineer',
+      company: 'Acme',
+      location: 'Remote',
+      url: 'https://example.com/1',
+      sources: [],
+      fields: {},
+      mergedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const call = (fake.canonicalJob.upsert as jest.Mock).mock.calls[0][0];
+    expect(call.create.description).toBeNull();
+    expect(call.update).not.toHaveProperty('description');
+
+    await store.upsert({
+      canonicalJobId: 'pg-1',
+      title: 'Engineer',
+      company: 'Acme',
+      location: 'Remote',
+      description: 'Real description',
+      url: 'https://example.com/1',
+      sources: [],
+      fields: {},
+      mergedAt: '2026-01-02T00:00:00.000Z',
+    });
+
+    const call2 = (fake.canonicalJob.upsert as jest.Mock).mock.calls[1][0];
+    expect(call2.update.description).toBe('Real description');
+  });
+
+  it('batch UPSERT_CANONICAL_CHUNK_SQL preserves existing description on null/blank incoming values', () => {
+    expect(UPSERT_CANONICAL_CHUNK_SQL).toContain(
+      'WHEN EXCLUDED."description" IS NOT NULL AND BTRIM(EXCLUDED."description") <> \'\'',
+    );
+    expect(UPSERT_CANONICAL_CHUNK_SQL).toContain('ELSE "canonical_job"."description"');
+  });
+});

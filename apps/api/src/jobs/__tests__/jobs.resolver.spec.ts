@@ -74,6 +74,7 @@ function makeInput(overrides: Partial<SearchJobsInput> = {}): SearchJobsInput {
   if ('distance' in overrides) input.distance = overrides.distance;
   if ('companySlug' in overrides) input.companySlug = overrides.companySlug;
   if ('descriptionFormat' in overrides) input.descriptionFormat = overrides.descriptionFormat;
+  if ('descriptionDepth' in overrides) input.descriptionDepth = overrides.descriptionDepth;
   if ('siteType' in overrides) input.siteType = overrides.siteType;
   if ('dedup' in overrides) input.dedup = overrides.dedup;
   return input;
@@ -349,6 +350,16 @@ describe('JobsResolver', () => {
           resultsWanted: 20,
           descriptionFormat: 'markdown',
         }),
+      );
+    });
+
+    it('forwards descriptionDepth when provided (Spec 5177)', async () => {
+      const { resolver, jobsService } = createResolver({ jobs: [makeJob()] });
+
+      await resolver.searchJobs(makeInput({ descriptionDepth: 'board' }));
+
+      expect(jobsService.searchJobsWithDiagnostics).toHaveBeenCalledWith(
+        expect.objectContaining({ descriptionDepth: 'board' }),
       );
     });
   });
