@@ -3,6 +3,7 @@ import { SourcePlugin } from '@ever-jobs/plugin';
 import { Injectable, Logger } from '@nestjs/common';
 import {
   classifyScrapeError,
+  ScrapeDiagnostics,
   IScraper,
   ScraperInputDto,
   JobResponseDto,
@@ -94,6 +95,12 @@ export class GoHireService implements IScraper {
 
       // The list feed returns every open role for the tenant in one response.
       const listJobs = await this.fetchJobs(client, slug);
+      if (!listJobs) {
+        return new JobResponseDto(
+          [],
+          new ScrapeDiagnostics('not_found', `GoHire tenant "${slug}" not found`),
+        );
+      }
 
       // De-dup the list by numeric id, drop the general-application pool entries,
       // and cap to what the caller wants before fanning out to detail fetches.
@@ -145,18 +152,22 @@ export class GoHireService implements IScraper {
   private async fetchJobs(
     client: ReturnType<typeof createHttpClient>,
     slug: string,
-  ): Promise<GoHireListJob[]> {
+  ): Promise<GoHireListJob[] | null> {
     const url = `${GOHIRE_LIST_API_HOST}${GOHIRE_JOBS_PATH}/${encodeURIComponent(slug)}`;
     try {
       const response = await client.get<GoHireJobsResponse>(url);
       const data = response.data;
       // An unknown tenant returns `{}` (HTTP 200) with no `jobs` key.
-      return Array.isArray(data?.jobs) ? (data.jobs as GoHireListJob[]) : [];
+      if (!Array.isArray(data?.jobs)) {
+        this.logger.warn(`GoHire tenant "${slug}" returned no jobs key (unknown tenant stub)`);
+        return null;
+      }
+      return data.jobs as GoHireListJob[];
     } catch (err: any) {
       const status = err?.response?.status;
       if (status === 400 || status === 404) {
         this.logger.warn(`GoHire tenant "${slug}" not found (HTTP ${status})`);
-        return [];
+        throw err;
       }
       throw err;
     }

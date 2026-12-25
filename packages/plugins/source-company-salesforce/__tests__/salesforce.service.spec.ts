@@ -147,7 +147,7 @@ describe('SalesforceService — Workday delegation (Spec 1736)', () => {
       const service = new SalesforceService(registryWith());
       const result = await service.scrape({ siteType: [Site.SALESFORCE] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

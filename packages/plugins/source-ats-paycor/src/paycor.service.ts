@@ -156,7 +156,7 @@ export class PaycorService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Paycor career home "${clientId}" not found (HTTP ${status})`);
-        return [];
+        throw err;
       }
       throw err;
     }

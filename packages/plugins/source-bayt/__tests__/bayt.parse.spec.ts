@@ -453,7 +453,7 @@ describe('baytFetchDiagnostics', () => {
 
   it('defers to the shared classifier otherwise', () => {
     expect(baytFetchDiagnostics(httpError(403, {})).reason).toBe('blocked');
-    expect(baytFetchDiagnostics(httpError(404, {})).reason).toBe('bad_input');
+    expect(baytFetchDiagnostics(httpError(404, {})).reason).toBe('not_found');
     expect(baytFetchDiagnostics(new Error('timeout of 30000ms exceeded')).reason).toBe('timeout');
     expect(baytFetchDiagnostics('weird').reason).toBe('unknown');
   });

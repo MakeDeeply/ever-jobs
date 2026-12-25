@@ -197,7 +197,7 @@ export class RexxService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 403 || status === 404) {
         this.logger.warn(`rexx tenant not found (HTTP ${status}) for ${host}`);
-        return null;
+        throw err;
       }
       throw err;
     }

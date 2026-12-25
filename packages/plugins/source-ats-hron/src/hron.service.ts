@@ -180,7 +180,7 @@ export class HrOnService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`HR-ON tenant page not found (HTTP ${status}) for ${url}`);
-        return null;
+        throw err;
       }
       throw err;
     }

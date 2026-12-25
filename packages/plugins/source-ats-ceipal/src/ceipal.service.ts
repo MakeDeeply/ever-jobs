@@ -3,6 +3,7 @@ import { SourcePlugin } from '@ever-jobs/plugin';
 import { Injectable, Logger } from '@nestjs/common';
 import {
   classifyScrapeError,
+  ScrapeDiagnostics,
   IScraper,
   ScraperInputDto,
   JobResponseDto,
@@ -112,7 +113,10 @@ export class CeipalService implements IScraper {
       const first = await this.fetchListPage(client, apiKey, 1);
       if (!first) {
         this.logger.warn(`Ceipal tenant key not matched or no jobs: ${this.maskKey(apiKey)}`);
-        return new JobResponseDto([]);
+        return new JobResponseDto(
+          [],
+          new ScrapeDiagnostics('not_found', `Ceipal tenant key not found`),
+        );
       }
 
       await this.collectRows(
@@ -224,7 +228,7 @@ export class CeipalService implements IScraper {
       const status = err?.response?.status;
       if (status === 404 || status === 400) {
         this.logger.warn(`Ceipal job postings not found (HTTP ${status}) for ${this.maskKey(apiKey)}`);
-        return null;
+        throw err;
       }
       throw err;
     }

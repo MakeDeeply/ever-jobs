@@ -156,7 +156,7 @@ export class SoftgardenService implements IScraper {
       const status = err?.response?.status;
       if (status === 404 || status === 400 || status === 403) {
         this.logger.warn(`Softgarden tenant feed not found (HTTP ${status}) for ${origin}`);
-        return null;
+        throw err;
       }
       throw err;
     }

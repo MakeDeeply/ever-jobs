@@ -149,7 +149,7 @@ export class JobsoidService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 403 || status === 404) {
         this.logger.warn(`Jobsoid feed not found (HTTP ${status}) for ${host}`);
-        return null;
+        throw err;
       }
       throw err;
     }

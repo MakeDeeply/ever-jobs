@@ -125,6 +125,7 @@ export class JibeService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Jibe API returned HTTP ${status} for ${origin} page=${page}`);
+        if (page === 1) throw err;
         return null;
       }
       throw err;

@@ -177,7 +177,7 @@ export class BizneoService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Bizneo board not found (HTTP ${status}) for ${host}`);
-        return null;
+        throw err;
       }
       // 5xx / network / DNS error — degrade gracefully rather than throwing.
       this.logger.warn(`Bizneo board fetch failed for ${host}: ${err?.message ?? err}`);

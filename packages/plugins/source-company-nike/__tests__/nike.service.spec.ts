@@ -147,7 +147,7 @@ describe('NikeService — Workday delegation (Spec 1736)', () => {
       const service = new NikeService(registryWith());
       const result = await service.scrape({ siteType: [Site.NIKE] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

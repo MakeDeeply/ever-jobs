@@ -160,7 +160,7 @@ export class FlatchrService implements IScraper {
       const status = err?.response?.status;
       if (status === 404 || status === 400 || status === 403) {
         this.logger.warn(`Flatchr tenant not found (HTTP ${status}) for "${slug}"`);
-        return null;
+        throw err;
       }
       throw err;
     }

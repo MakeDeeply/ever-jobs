@@ -147,7 +147,7 @@ describe('GenevaTradingService — Greenhouse delegation (Spec 1737)', () => {
       const service = new GenevaTradingService(registryWith());
       const result = await service.scrape({ siteType: [Site.GENEVA_TRADING] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

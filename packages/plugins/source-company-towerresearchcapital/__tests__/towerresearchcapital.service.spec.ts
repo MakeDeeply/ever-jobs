@@ -147,7 +147,7 @@ describe('TowerResearchCapitalService — Greenhouse delegation (Spec 1737)', ()
       const service = new TowerResearchCapitalService(registryWith());
       const result = await service.scrape({ siteType: [Site.TOWER_RESEARCH] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

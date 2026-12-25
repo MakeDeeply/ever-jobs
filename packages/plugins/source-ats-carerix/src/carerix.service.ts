@@ -136,6 +136,8 @@ export class CarerixService implements IScraper {
     resultsWanted: number,
   ): Promise<CarerixFeedJob[]> {
     const origin = CARERIX_HOST_TEMPLATE(tenant);
+    let anySucceeded = false;
+    let lastHttpErr: unknown = null;
 
     for (const path of CARERIX_FEED_PATHS) {
       const seen = new Set<string>();
@@ -144,8 +146,15 @@ export class CarerixService implements IScraper {
 
       for (let page = 0; page < (paged ? CARERIX_MAX_PAGES : 1); page++) {
         const url = this.buildFeedUrl(origin, path, page);
-        const body = await this.fetchText(client, url, tenant);
+        let body: string | null;
+        try {
+          body = await this.fetchText(client, url, tenant, page === 0);
+        } catch (err: any) {
+          lastHttpErr = err;
+          break;
+        }
         if (body == null) break;
+        anySucceeded = true;
 
         const parsed = this.parseFeed(body, path);
         let added = 0;
@@ -170,6 +179,10 @@ export class CarerixService implements IScraper {
       }
     }
 
+    if (!anySucceeded && lastHttpErr) {
+      throw lastHttpErr;
+    }
+
     return [];
   }
 
@@ -187,6 +200,7 @@ export class CarerixService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     url: string,
     tenant: string,
+    throwOn4xx = false,
   ): Promise<string | null> {
     try {
       const response = await client.get<string>(url, { responseType: 'text' });
@@ -195,6 +209,7 @@ export class CarerixService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Carerix feed not found (HTTP ${status}) for ${tenant}`);
+        if (throwOn4xx) throw err;
         return null;
       }
       // 5xx / network / DNS error — degrade gracefully rather than throwing.

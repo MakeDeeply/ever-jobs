@@ -124,7 +124,7 @@ export class TalentsoftService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Talentsoft feed "${host}" not found (HTTP ${status})`);
-        return null;
+        throw err;
       }
       throw err;
     }

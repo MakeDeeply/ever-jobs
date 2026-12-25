@@ -147,7 +147,7 @@ describe('VoleonService — Ashby delegation (Spec 1737)', () => {
       const service = new VoleonService(registryWith());
       const result = await service.scrape({ siteType: [Site.VOLEON] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

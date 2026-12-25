@@ -198,7 +198,7 @@ export class TeamdashService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 401 || status === 403 || status === 404) {
         this.logger.warn(`Teamdash page not found (HTTP ${status}) for ${url}`);
-        return null;
+        throw err;
       }
       throw err;
     }

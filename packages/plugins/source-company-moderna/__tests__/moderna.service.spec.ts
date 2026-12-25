@@ -147,7 +147,7 @@ describe('ModernaService — Workday delegation (Spec 1736)', () => {
       const service = new ModernaService(registryWith());
       const result = await service.scrape({ siteType: [Site.MODERNA] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

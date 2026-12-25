@@ -157,7 +157,7 @@ export class HireologyService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 404) {
         this.logger.warn(`Hireology tenant "${slug}" not found (HTTP ${status})`);
-        return '';
+        throw err;
       }
       throw err;
     }
@@ -190,7 +190,7 @@ export class HireologyService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 404) {
         this.logger.warn(`Hireology feed for "${slug}" returned HTTP ${status}`);
-        return { data: [], count: 0 };
+        throw err;
       }
       throw err;
     }

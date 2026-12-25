@@ -147,7 +147,7 @@ export class CareerPlugService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 403 || status === 404) {
         this.logger.warn(`CareerPlug tenant not found (HTTP ${status}) for ${host}`);
-        return [];
+        throw err;
       }
       throw err;
     }

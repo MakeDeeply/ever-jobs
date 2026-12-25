@@ -199,7 +199,7 @@ export class RecruitisService implements IScraper {
         this.logger.warn(
           `Recruitis listing not found (HTTP ${status}) for ${tenantUrl}`,
         );
-        return null;
+        throw err;
       }
       throw err;
     }

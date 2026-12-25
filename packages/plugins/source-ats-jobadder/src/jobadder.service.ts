@@ -133,7 +133,7 @@ export class JobAdderService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 404) {
         this.logger.warn(`JobAdder tenant "${tenant.accountId}/${tenant.slug}" not found (HTTP ${status})`);
-        return null;
+        throw err;
       }
       throw err;
     }

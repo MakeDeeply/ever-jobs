@@ -172,7 +172,7 @@ export class LiveHireService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`LiveHire widget not found (HTTP ${status}) for ${tenant}`);
-        return null;
+        throw err;
       }
       // 5xx / network / DNS error — degrade gracefully rather than throwing.
       this.logger.warn(`LiveHire widget fetch failed for ${tenant}: ${err?.message ?? err}`);

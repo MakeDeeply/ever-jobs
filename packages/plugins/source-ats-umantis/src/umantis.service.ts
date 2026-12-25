@@ -180,7 +180,7 @@ export class UmantisService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Umantis page not found (HTTP ${status}) for ${host}`);
-        return null;
+        throw err;
       }
       // 5xx / network / DNS error — degrade gracefully rather than throwing.
       this.logger.warn(`Umantis page fetch failed for ${host}: ${err?.message ?? err}`);

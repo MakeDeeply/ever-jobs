@@ -148,7 +148,7 @@ export class ReachMeeService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`ReachMee feed "${url}" not found (HTTP ${status})`);
-        return null;
+        throw err;
       }
       throw err;
     }

@@ -165,7 +165,7 @@ export class NiceboardService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 404) {
         this.logger.warn(`Niceboard board not found (HTTP ${status}) for ${host}`);
-        return { jobs: [], count: 0 };
+        throw err;
       }
       throw err;
     }

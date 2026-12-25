@@ -93,9 +93,26 @@ export class JobDivaService implements IScraper {
       // Primary: the candidate feed (full <jobdescription> body). Fall back to
       // the employer "connect" feed (richer structured location) when the
       // candidate feed yields no roles.
-      let feed = await this.fetchFeed(client, tenant.host, JOBDIVA_CANDIDATE_FEED_PATH, tenant.portalId);
+      let firstErr: unknown = null;
+      let feed: ReturnType<JobDivaService['parseFeed']> | null = null;
+      try {
+        feed = await this.fetchFeed(client, tenant.host, JOBDIVA_CANDIDATE_FEED_PATH, tenant.portalId);
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status && status >= 400 && status < 500) {
+          firstErr = err;
+        } else {
+          throw err;
+        }
+      }
       if (!feed || feed.jobs.length === 0) {
-        feed = await this.fetchFeed(client, tenant.host, JOBDIVA_EMPLOYER_FEED_PATH, tenant.portalId);
+        try {
+          feed = await this.fetchFeed(client, tenant.host, JOBDIVA_EMPLOYER_FEED_PATH, tenant.portalId);
+        } catch (err: any) {
+          if (firstErr) throw err;
+          const status = err?.response?.status;
+          if (!(status && status >= 400 && status < 500)) throw err;
+        }
       }
 
       const jobs = feed?.jobs ?? [];
@@ -144,7 +161,7 @@ export class JobDivaService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`JobDiva feed "${path}" not found (HTTP ${status}) for ${portalId}`);
-        return null;
+        throw err;
       }
       throw err;
     }

@@ -147,7 +147,7 @@ describe('ThreeMService — Workday delegation (Spec 1736)', () => {
       const service = new ThreeMService(registryWith());
       const result = await service.scrape({ siteType: [Site.THREE_M] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

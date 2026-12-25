@@ -147,7 +147,7 @@ describe('MastercardService — Workday delegation (Spec 1736)', () => {
       const service = new MastercardService(registryWith());
       const result = await service.scrape({ siteType: [Site.MASTERCARD] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

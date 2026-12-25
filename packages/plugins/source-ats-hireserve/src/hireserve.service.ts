@@ -203,7 +203,7 @@ export class HireserveService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Hireserve portal not found (HTTP ${status}) for ${target.origin}`);
-        return null;
+        throw err;
       }
       // 5xx / network / DNS error — degrade gracefully rather than throwing.
       this.logger.warn(`Hireserve fetch failed for ${target.origin}: ${err?.message ?? err}`);

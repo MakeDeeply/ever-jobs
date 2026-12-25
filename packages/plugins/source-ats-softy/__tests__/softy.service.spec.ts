@@ -401,12 +401,12 @@ describe('SoftyService (Specs 1691, 1715)', () => {
       expect(res.diagnostics).toBeUndefined();
     });
 
-    it('explicit sitemap mode does not fall back: a 404 sitemap → empty + bad_input', async () => {
+    it('explicit sitemap mode does not fall back: a 404 sitemap → empty + not_found', async () => {
       fake.set(SITEMAP, { status: 404 });
       const res = await service.scrape(input({ crawl: { discovery: 'sitemap' } }));
       expect(res.jobs).toEqual([]);
       expect(fake.calls).toEqual([SITEMAP]);
-      expect(res.diagnostics?.reason).toBe('bad_input');
+      expect(res.diagnostics?.reason).toBe('not_found');
     });
 
     it('explicit sitemap mode: a 5xx sitemap → empty + fetch_error', async () => {
@@ -478,11 +478,11 @@ describe('SoftyService (Specs 1691, 1715)', () => {
       expect(res.diagnostics?.reason).toBe(reason);
     });
 
-    it.each([404, 410])('default (empty): a %s stops with bad_input naming SOFTY_SITEMAP_FALLBACK=missing', async (status) => {
+    it.each([404, 410])('default (empty): a %s stops with not_found naming SOFTY_SITEMAP_FALLBACK=missing', async (status) => {
       fake.set(SITEMAP, { status });
       const res = await service.scrape(input({ resultsWanted: 2 }));
       expect(fake.calls).toEqual([SITEMAP]);
-      expect(res.diagnostics?.reason).toBe('bad_input');
+      expect(res.diagnostics?.reason).toBe('not_found');
       expect(res.diagnostics?.detail).toContain('SOFTY_SITEMAP_FALLBACK=missing');
     });
 
@@ -2034,11 +2034,11 @@ describe('SoftyService (Specs 1691, 1715)', () => {
   });
 
   describe('failure semantics', () => {
-    it('a tenant without a sitemap (404 everywhere): one request, bad_input', async () => {
+    it('a tenant without a sitemap (404 everywhere): one request, not_found', async () => {
       const unknown = useClient(new FakeSofty());
       const res = await service.scrape(input({ companySlug: 'nobody' }));
       expect(res.jobs).toEqual([]);
-      expect(res.diagnostics?.reason).toBe('bad_input');
+      expect(res.diagnostics?.reason).toBe('not_found');
       expect(unknown.calls).toEqual(['https://nobody.softy.pro/sitemap.xml']);
     });
 

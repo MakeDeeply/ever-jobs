@@ -156,7 +156,7 @@ export class PolymerService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 404) {
         this.logger.warn(`Polymer tenant "${slug}" not found (HTTP ${status})`);
-        return { items: [], isLast: true };
+        throw err;
       }
       throw err;
     }

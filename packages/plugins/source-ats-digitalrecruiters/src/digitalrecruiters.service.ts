@@ -226,7 +226,7 @@ export class DigitalRecruitersService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 403 || status === 404) {
         this.logger.warn(`DigitalRecruiters tenant config not found (HTTP ${status}) for ${host}`);
-        return null;
+        throw err;
       }
       throw err;
     }
@@ -266,7 +266,7 @@ export class DigitalRecruitersService implements IScraper {
         this.logger.warn(
           `DigitalRecruiters listing not found (HTTP ${status}) for ${domainName}`,
         );
-        return null;
+        throw err;
       }
       throw err;
     }

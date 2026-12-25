@@ -187,7 +187,7 @@ export class AltamiraService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Altamira board not found (HTTP ${status}) for ${origin}`);
-        return null;
+        throw err;
       }
       // 5xx / network / DNS error — degrade gracefully rather than throwing.
       this.logger.warn(`Altamira board fetch failed for ${origin}: ${err?.message ?? err}`);

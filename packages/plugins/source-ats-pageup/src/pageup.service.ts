@@ -164,6 +164,7 @@ export class PageUpService implements IScraper {
         const status = err?.response?.status;
         if (status && status >= 400 && status < 500) {
           this.logger.warn(`PageUp listing not found (HTTP ${status}) at ${url}`);
+          if (page === 1) throw err;
           break;
         }
         throw err;

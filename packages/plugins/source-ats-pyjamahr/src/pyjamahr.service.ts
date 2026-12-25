@@ -144,6 +144,7 @@ export class PyjamaHrService implements IScraper {
         const status = err?.response?.status;
         if (status && status >= 400 && status < 500) {
           this.logger.warn(`PyjamaHR job list not found (HTTP ${status}) for ${tenant}`);
+          if (page === 1) throw err;
           break;
         }
         throw err;

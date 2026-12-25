@@ -179,7 +179,7 @@ export class TribepadService implements IScraper {
       const status = err?.response?.status;
       if (status === 400 || status === 404 || status === 403) {
         this.logger.warn(`Tribepad tenant not found (HTTP ${status}) for ${host}`);
-        return null;
+        throw err;
       }
       throw err;
     }

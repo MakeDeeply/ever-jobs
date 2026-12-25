@@ -396,10 +396,10 @@ describe('NaukriService (Spec 1712)', () => {
       expect(diagnostics?.reason).toBe('timeout');
     });
 
-    it('(f) a 404 keeps the shared classifier (bad_input)', async () => {
+    it('(f) a 404 keeps the shared classifier (not_found)', async () => {
       mockGet.mockRejectedValueOnce(axiosError(404, { message: 'Not Found' }));
       const { diagnostics } = await run();
-      expect(diagnostics?.reason).toBe('bad_input');
+      expect(diagnostics?.reason).toBe('not_found');
     });
 
     it('(g) an empty page is empty, with no diagnostic', async () => {

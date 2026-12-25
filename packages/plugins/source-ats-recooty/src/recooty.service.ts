@@ -124,7 +124,7 @@ export class RecootyService implements IScraper {
       const status = err?.response?.status;
       if (status === 422 || status === 400 || status === 404) {
         this.logger.warn(`Recooty widget "${widgetId}" not found (HTTP ${status})`);
-        return null;
+        throw err;
       }
       throw err;
     }

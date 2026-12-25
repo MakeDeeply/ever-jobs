@@ -147,7 +147,7 @@ describe('CoxEnterprisesService — Workday delegation (Spec 1736)', () => {
       const service = new CoxEnterprisesService(registryWith());
       const result = await service.scrape({ siteType: [Site.COX_ENTERPRISES] } as ScraperInputDto);
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

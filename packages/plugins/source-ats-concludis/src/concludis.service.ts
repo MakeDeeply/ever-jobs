@@ -183,7 +183,7 @@ export class ConcludisService implements IScraper {
       const status = err?.response?.status;
       if (status === 404 || status === 403 || status === 400) {
         this.logger.warn(`Concludis listing not found (HTTP ${status}) for ${host}`);
-        return null;
+        throw err;
       }
       throw err;
     }

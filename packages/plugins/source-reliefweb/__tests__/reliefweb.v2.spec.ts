@@ -107,11 +107,11 @@ describe('ReliefWebService — API v2 (Spec 1752)', () => {
       expect(result.diagnostics?.reason).toBe('blocked');
     });
 
-    it('a 410 like v1\'s decommission answer is bad_input, not an empty board', async () => {
+    it('a 410 like v1\'s decommission answer is not_found, not an empty board', async () => {
       mockGet.mockRejectedValueOnce(httpError(410, v1Decommissioned));
       const result = await scrape();
       expect(result.jobs).toEqual([]);
-      expect(result.diagnostics?.reason).toBe('bad_input');
+      expect(result.diagnostics?.reason).toBe('not_found');
     });
   });
 

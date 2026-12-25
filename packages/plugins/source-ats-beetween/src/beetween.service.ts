@@ -142,7 +142,7 @@ export class BeetweenService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`Beetween career page not found (HTTP ${status}): ${url}`);
-        return null;
+        throw err;
       }
       throw err;
     }

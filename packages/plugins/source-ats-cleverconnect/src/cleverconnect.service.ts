@@ -146,7 +146,7 @@ export class CleverConnectService implements IScraper {
 
     for (let page = 1; page <= CLEVERCONNECT_MAX_PAGES; page++) {
       const url = page === 1 ? base : `${base}?page=${page}`;
-      const html = await this.fetchHtml(client, url, tenant);
+      const html = await this.fetchHtml(client, url, tenant, page === 1);
       if (html == null) break;
 
       const parsed = this.parseBoard(html);
@@ -173,6 +173,7 @@ export class CleverConnectService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     url: string,
     tenant: string,
+    throwOn4xx = false,
   ): Promise<string | null> {
     try {
       const response = await client.get<string>(url, { responseType: 'text' });
@@ -181,6 +182,7 @@ export class CleverConnectService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`CleverConnect board not found (HTTP ${status}) for ${tenant}`);
+        if (throwOn4xx) throw err;
         return null;
       }
       // 5xx / network / DNS error — degrade gracefully rather than throwing.

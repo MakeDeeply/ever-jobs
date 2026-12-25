@@ -146,7 +146,7 @@ export class ExactHireService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`ExactHire sitemap not found (HTTP ${status}) at ${url}`);
-        return [];
+        throw err;
       }
       throw err;
     }

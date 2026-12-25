@@ -136,7 +136,7 @@ export class TalentAdoreService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`TalentAdore tenant "${tenant}" not found (HTTP ${status})`);
-        return null;
+        throw err;
       }
       throw err;
     }
@@ -163,7 +163,7 @@ export class TalentAdoreService implements IScraper {
       const status = err?.response?.status;
       if (status && status >= 400 && status < 500) {
         this.logger.warn(`TalentAdore feed "${feedKey}" not found (HTTP ${status})`);
-        return null;
+        throw err;
       }
       throw err;
     }
