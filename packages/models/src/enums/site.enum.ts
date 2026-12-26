@@ -3798,6 +3798,8 @@ export enum Site {
   VIRTU = 'virtu',
   // Spec 1737 — Source Company Plugin: Graviton Research Capital
   GRAVITON = 'gravitonresearchcapital',
+  // Spec 5179 — Source Company Plugin: Navier
+  NAVIERMARITIME = 'naviermaritime',
 }
 
 /**
