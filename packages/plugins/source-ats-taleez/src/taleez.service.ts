@@ -110,7 +110,12 @@ export class TaleezService implements IScraper {
       }
 
       // 2) Fetch + parse each role's detail page (JSON-LD). Fan-out with allSettled
-      //    so one bad role never fails the batch.
+      //    so one bad role never fails the batch. When the caller addressed a single
+      //    /apply/{slug} URL directly, no board request was made, so we must still
+      //    fetch that URL to verify the role exists.
+      const isDirectRole = Boolean(
+        this.applySlugFromUrl(input.companyUrl) ?? this.applySlugFromUrl(companySlug),
+      );
       const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
         defaultBudget: links.length,
         maxBudget: links.length,
@@ -122,7 +127,7 @@ export class TaleezService implements IScraper {
             link,
             tenant,
             input.descriptionFormat,
-            idx < detailBudget,
+            isDirectRole || idx < detailBudget,
           ),
         ),
       );

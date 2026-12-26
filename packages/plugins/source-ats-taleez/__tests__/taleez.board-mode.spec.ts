@@ -59,4 +59,23 @@ describe('TaleezService descriptionDepth board mode', () => {
       mockGet.mock.calls.some(([url]: [string]) => url.includes('/apply/')),
     ).toBe(false);
   });
+
+  it('still verifies a direct /apply/{slug} URL in board mode so expired links do not become jobs', async () => {
+    mockGet.mockRejectedValueOnce({ response: { status: 404 }, message: 'Not Found' });
+
+    const res = await service.scrape(
+      new ScraperInputDto({
+        siteType: [Site.TALEEZ],
+        companyUrl: 'https://taleez.com/apply/expired-role-slug',
+        descriptionFormat: DescriptionFormat.PLAIN,
+        descriptionDepth: 'board',
+      }),
+    );
+
+    expect(res.jobs).toHaveLength(0);
+    expect(mockGet).toHaveBeenCalledWith(
+      'https://taleez.com/apply/expired-role-slug',
+      expect.any(Object),
+    );
+  });
 });
