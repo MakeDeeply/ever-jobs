@@ -164,11 +164,12 @@ describe('XgsEnergyService', () => {
       expect.objectContaining({
         proxy: 'http://operator-proxy:8080',
         stealth: true,
+        headful: true,
         host: 'https://www.xgsenergy.com/careers/',
       }),
     );
     expect(routeMock).toHaveBeenCalledWith('**/*', expect.any(Function));
-    // Verify the route handler aborts off-domain navigation redirects and allows on-domain ones.
+    // Verify the route handler aborts off-domain main-frame redirects and allows on-domain ones.
     const routeHandler = routeMock.mock.calls[0][1] as (route: any) => Promise<void>;
     const abortEvil = jest.fn().mockResolvedValue(undefined);
     const continueEvil = jest.fn().mockResolvedValue(undefined);
@@ -195,9 +196,106 @@ describe('XgsEnergyService', () => {
       'https://www.xgsenergy.com/careers/',
       expect.objectContaining({ waitUntil: 'domcontentloaded' }),
     );
+    expect(pageCloseMock).toHaveBeenCalledTimes(1);
     expect(contextCloseMock).toHaveBeenCalledTimes(1);
     expect(res.jobs).toHaveLength(7);
     expect(res.diagnostics).toBeUndefined();
+  });
+
+  it('waits for job listings when browser fallback initially returns HTTP 403 (browser challenge)', async () => {
+    const err403 = Object.assign(new Error('Request failed with status code 403'), {
+      response: { status: 403 },
+    });
+    getMock.mockRejectedValue(err403);
+
+    const mainFrame = { id: 'main' };
+    const challengeFrame = { id: 'turnstile' };
+    const routeMock = jest.fn().mockResolvedValue(undefined);
+    const waitForSelectorMock = jest.fn().mockResolvedValue(undefined);
+    const contextCloseMock = jest.fn().mockResolvedValue(undefined);
+    const pageCloseMock = jest.fn().mockResolvedValue(undefined);
+    getPageMock.mockResolvedValue({
+      mainFrame: () => mainFrame,
+      route: routeMock,
+      url: () => 'https://www.xgsenergy.com/careers/',
+      context: () => ({ browser: () => null, close: contextCloseMock }),
+      waitForSelector: waitForSelectorMock,
+      content: jest.fn().mockResolvedValue(careersHtml),
+      close: pageCloseMock,
+    });
+    navigateMock.mockResolvedValue({ status: () => 403 });
+
+    const res = await service.scrape(new ScraperInputDto({ resultsWanted: 9999 }));
+
+    expect(waitForSelectorMock).toHaveBeenCalledTimes(1);
+    expect(res.jobs).toHaveLength(7);
+    expect(res.diagnostics).toBeUndefined();
+    // Persistent context (browser() === null) must not be closed by a single scrape.
+    expect(pageCloseMock).toHaveBeenCalledTimes(1);
+    expect(contextCloseMock).not.toHaveBeenCalled();
+
+    // Challenge iframe navigation on another host must be allowed, while main-frame redirects are blocked.
+    const routeHandler = routeMock.mock.calls[0][1] as (route: any) => Promise<void>;
+    const abortIframe = jest.fn().mockResolvedValue(undefined);
+    const continueIframe = jest.fn().mockResolvedValue(undefined);
+    await routeHandler({
+      request: () => ({
+        isNavigationRequest: () => true,
+        frame: () => challengeFrame,
+        url: () => 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile',
+      }),
+      abort: abortIframe,
+      continue: continueIframe,
+    });
+    expect(abortIframe).not.toHaveBeenCalled();
+    expect(continueIframe).toHaveBeenCalledTimes(1);
+
+    const abortMain = jest.fn().mockResolvedValue(undefined);
+    const continueMain = jest.fn().mockResolvedValue(undefined);
+    await routeHandler({
+      request: () => ({
+        isNavigationRequest: () => true,
+        frame: () => mainFrame,
+        url: () => 'https://evil.example/redirect',
+      }),
+      abort: abortMain,
+      continue: continueMain,
+    });
+    expect(abortMain).toHaveBeenCalledWith('blockedbyclient');
+    expect(continueMain).not.toHaveBeenCalled();
+  });
+
+  it('reports empty instead of blocked when an initial 403 challenge reloads to a 200 page with no jobs', async () => {
+    const err403 = Object.assign(new Error('Request failed with status code 403'), {
+      response: { status: 403 },
+    });
+    getMock.mockRejectedValue(err403);
+
+    const mainFrame = { id: 'main' };
+    let onResponse: ((res: any) => void) | undefined;
+    const waitForSelectorMock = jest.fn(async () => {
+      onResponse?.({
+        request: () => ({ isNavigationRequest: () => true }),
+        frame: () => mainFrame,
+        status: () => 200,
+      });
+    });
+    getPageMock.mockResolvedValue({
+      mainFrame: () => mainFrame,
+      on: (event: string, cb: (res: any) => void) => {
+        if (event === 'response') onResponse = cb;
+      },
+      url: () => 'https://www.xgsenergy.com/careers/',
+      waitForSelector: waitForSelectorMock,
+      content: jest.fn().mockResolvedValue('<html><body>No current openings</body></html>'),
+      close: jest.fn().mockResolvedValue(undefined),
+    });
+    navigateMock.mockResolvedValue({ status: () => 403 });
+
+    const res = await service.scrape(new ScraperInputDto({}));
+
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).toBe('empty');
   });
 
   it('refuses off-domain final URL after browser fallback navigation', async () => {

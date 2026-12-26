@@ -266,6 +266,69 @@ describe('RdwService — navigation hardening', () => {
       expect(result.diagnostics?.detail).toContain('HTTP 202 AWS WAF challenge');
     });
 
+    it('waits for an HTTP 202 AWS WAF challenge to resolve into listings before failing', async () => {
+      const validHtml = searchPage(
+        card('/jobs/good-role-1', 'Good Role', '1') +
+          card('/jobs/second-role-2', 'Second Role', '2'),
+      );
+      let currentUrl = '';
+      let searchChallengeResolved = false;
+      const mainFrame = { id: 'main' };
+      const responseListeners: Array<(res: any) => void> = [];
+      const waitForSelector = jest.fn(async () => {
+        searchChallengeResolved = true;
+        for (const cb of responseListeners) {
+          cb({
+            request: () => ({ isNavigationRequest: () => true }),
+            frame: () => mainFrame,
+            status: () => 200,
+            headers: () => ({ 'content-type': 'text/html' }),
+          });
+        }
+      });
+      const fakePage = {
+        mainFrame: () => mainFrame,
+        on: jest.fn((event: string, cb: (res: any) => void) => {
+          if (event === 'response') responseListeners.push(cb);
+        }),
+        off: jest.fn((event: string, cb: (res: any) => void) => {
+          if (event === 'response') {
+            const idx = responseListeners.indexOf(cb);
+            if (idx >= 0) responseListeners.splice(idx, 1);
+          }
+        }),
+        goto: jest.fn(),
+        waitForSelector,
+        content: jest.fn(async () => {
+          if (currentUrl.includes('/jobs/search')) {
+            return searchChallengeResolved ? validHtml : AWS_WAF_CHALLENGE_HTML;
+          }
+          return DETAIL;
+        }),
+        close: jest.fn().mockResolvedValue(undefined),
+      };
+      jest.spyOn(BrowserPool, 'getPage').mockResolvedValue(fakePage as any);
+      jest.spyOn(BrowserPool, 'navigate').mockImplementation(async (_p, url) => {
+        currentUrl = url;
+        if (url.includes('/jobs/search')) {
+          return {
+            status: () => 202,
+            headers: () => ({ 'x-amzn-waf-action': 'challenge' }),
+          } as any;
+        }
+        return {
+          status: () => 200,
+          headers: () => ({ 'content-type': 'text/html' }),
+        } as any;
+      });
+
+      const result = await service.scrape(new ScraperInputDto({}));
+      expect(waitForSelector).toHaveBeenCalledTimes(1);
+      expect(fakePage.off).toHaveBeenCalledTimes(fakePage.on.mock.calls.length);
+      expect(result.jobs).toHaveLength(2);
+      expect(result.diagnostics).toBeUndefined();
+    });
+
     it('does not treat an HTTP 202 response with normal listing HTML as a challenge', async () => {
       const validHtml = searchPage(
         card('/jobs/good-role-1', 'Good Role', '1') +
