@@ -227,20 +227,25 @@ export class NavierMaritimeService implements IScraper {
 
     const locationTerm = this.normalize(input.location).toLowerCase();
     if (locationTerm) {
-      const normalizedTerm = this.normalize(
-        parseLocationText(locationTerm)?.location?.displayLocation(),
-      ).toLowerCase();
+      const shortTokenRe =
+        locationTerm.length <= 3
+          ? new RegExp(
+              `(?:^|[^a-z0-9])${locationTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^a-z0-9])`,
+            )
+          : null;
       filtered = filtered.filter(({ job, rawLocation }) => {
+        const rawParts = rawLocation
+          .split(NAVIERMARITIME_LOCATION_OR_SPLIT_RE)
+          .map((part) => this.normalize(part.replace(NAVIERMARITIME_TRAVEL_SUFFIX_RE, '')))
+          .filter(Boolean);
         const candidates = [
-          rawLocation,
+          ...rawParts,
           ...(job.locations?.length ? job.locations : job.location ? [job.location] : []).map(
             (loc) => loc.displayLocation(),
           ),
         ].map((v) => this.normalize(v).toLowerCase());
-        return candidates.some(
-          (candidate) =>
-            candidate.includes(locationTerm) ||
-            (normalizedTerm ? candidate.includes(normalizedTerm) : false),
+        return candidates.some((candidate) =>
+          shortTokenRe ? shortTokenRe.test(candidate) : candidate.includes(locationTerm),
         );
       });
     }

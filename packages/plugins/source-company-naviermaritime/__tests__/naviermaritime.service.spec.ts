@@ -181,6 +181,17 @@ describe('NavierMaritimeService', () => {
       'Senior Director, Government Partnerships',
     ]);
 
+    const byOregonCode = await service.scrape(new ScraperInputDto({ location: 'OR' }));
+    expect(byOregonCode.jobs).toHaveLength(0);
+
+    const byOregonName = await service.scrape(new ScraperInputDto({ location: 'Oregon' }));
+    expect(byOregonName.jobs).toHaveLength(0);
+
+    const byRemoteAlameda = await service.scrape(
+      new ScraperInputDto({ location: 'Remote, Alameda, CA' }),
+    );
+    expect(byRemoteAlameda.jobs).toHaveLength(0);
+
     const paged = await service.scrape(new ScraperInputDto({ offset: 1, resultsWanted: 2 }));
     expect(paged.jobs.map((j) => j.title)).toEqual([
       'Head of Production',
