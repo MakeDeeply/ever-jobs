@@ -359,7 +359,7 @@ export class WellfoundService implements IScraper, OnModuleDestroy {
         await Promise.resolve(
           page.waitForSelector('#__NEXT_DATA__', {
             state: 'attached',
-            timeout: Math.min(run.timeoutMs, 15_000),
+            timeout: run.timeoutMs > 0 ? Math.min(run.timeoutMs, 15_000) : 15_000,
           }),
         ).catch(() => undefined);
         status = latestMainFrameStatus ?? response?.status() ?? 200;

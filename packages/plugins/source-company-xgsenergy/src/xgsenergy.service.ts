@@ -155,7 +155,7 @@ export class XgsEnergyService implements IScraper {
       this.assertPinnedBrowserUrl(page);
       await Promise.resolve(
         page.waitForSelector(XGSENERGY_ITEM_SELECTOR, {
-          timeout: Math.min(timeoutMs, 15_000),
+          timeout: timeoutMs > 0 ? Math.min(timeoutMs, 15_000) : 15_000,
         }),
       ).catch(() => undefined);
       this.assertPinnedBrowserUrl(page);

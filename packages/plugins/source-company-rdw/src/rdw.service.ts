@@ -595,7 +595,7 @@ export class RdwService implements IScraper, OnModuleDestroy {
         await Promise.resolve(
           page.waitForSelector(
             '.job-search-results-card-col, [aria-label="Jobs search results"], script[type="application/ld+json"]',
-            { state: 'attached', timeout: Math.min(timeout, 15_000) },
+            { state: 'attached', timeout: timeout > 0 ? Math.min(timeout, 15_000) : 15_000 },
           ),
         ).catch(() => undefined);
         html = await page.content();
