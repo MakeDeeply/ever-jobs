@@ -114,14 +114,32 @@ export class XgsEnergyService implements IScraper {
     const page = await BrowserPool.getPage({
       proxy,
       stealth: true,
+      headful: true,
       host: url,
     });
+    let latestMainFrameStatus: number | undefined;
     try {
+      if (typeof page.on === 'function' && typeof page.mainFrame === 'function') {
+        page.on('response', (res) => {
+          try {
+            if (res.request().isNavigationRequest() && res.frame() === page.mainFrame()) {
+              latestMainFrameStatus = res.status();
+            }
+          } catch {
+            // Ignore detached-frame or mock listener errors.
+          }
+        });
+      }
       if (typeof page.route === 'function') {
         await page.route('**/*', async (route) => {
           const req = route.request();
+          const isMainFrame =
+            typeof req.frame !== 'function' ||
+            typeof page.mainFrame !== 'function' ||
+            req.frame() === page.mainFrame();
           if (
             req.isNavigationRequest() &&
+            isMainFrame &&
             !pinUrlToHosts(req.url(), XGSENERGY_ALLOWED_HOSTS)
           ) {
             await route.abort('blockedbyclient');
@@ -134,33 +152,48 @@ export class XgsEnergyService implements IScraper {
         waitUntil: 'domcontentloaded',
         timeout: timeoutMs,
       });
-      if (typeof page.url === 'function') {
-        const finalUrl = page.url();
-        if (finalUrl && !pinUrlToHosts(finalUrl, XGSENERGY_ALLOWED_HOSTS)) {
-          throw new Error(
-            `Refused off-domain redirect on browser fallback to host \`${describeUrlForLog(finalUrl)}\``,
-          );
-        }
+      this.assertPinnedBrowserUrl(page);
+      await Promise.resolve(
+        page.waitForSelector(XGSENERGY_ITEM_SELECTOR, {
+          timeout: Math.min(timeoutMs, 15_000),
+        }),
+      ).catch(() => undefined);
+      this.assertPinnedBrowserUrl(page);
+      const html = await page.content();
+      const effectiveStatus = latestMainFrameStatus ?? response?.status?.();
+      if (
+        effectiveStatus &&
+        effectiveStatus >= 400 &&
+        cheerio.load(html)(XGSENERGY_ITEM_SELECTOR).length === 0
+      ) {
+        throw Object.assign(
+          new Error(`HTTP ${effectiveStatus} on browser fallback for ${url}`),
+          { response: { status: effectiveStatus } },
+        );
       }
-      const status = response?.status?.();
-      if (status && status >= 400) {
-        throw Object.assign(new Error(`HTTP ${status} on browser fallback for ${url}`), {
-          response: { status },
-        });
-      }
-      await page
-        .waitForSelector(XGSENERGY_ITEM_SELECTOR, {
-          timeout: Math.min(timeoutMs, 10_000),
-        })
-        .catch(() => undefined);
-      return await page.content();
+      return html;
     } finally {
       const context = typeof page.context === 'function' ? page.context() : null;
-      if (context && typeof context.close === 'function') {
-        await context.close().catch(() => undefined);
-      } else {
-        await page.close().catch(() => undefined);
+      if (typeof page.close === 'function') {
+        await Promise.resolve(page.close()).catch(() => undefined);
       }
+      if (
+        context &&
+        typeof context.close === 'function' &&
+        (typeof context.browser !== 'function' || context.browser() !== null)
+      ) {
+        await Promise.resolve(context.close()).catch(() => undefined);
+      }
+    }
+  }
+
+  private assertPinnedBrowserUrl(page: { url?: () => string }): void {
+    if (typeof page.url !== 'function') return;
+    const finalUrl = page.url();
+    if (finalUrl && !pinUrlToHosts(finalUrl, XGSENERGY_ALLOWED_HOSTS)) {
+      throw new Error(
+        `Refused off-domain redirect on browser fallback to host \`${describeUrlForLog(finalUrl)}\``,
+      );
     }
   }
 

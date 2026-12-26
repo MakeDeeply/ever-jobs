@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-12-26 — `source-company-xgsenergy`: wait for browser challenge resolution on HTTP 403 fallback
+
+**Change:**
+- Updated `XgsEnergyService.fetchHtmlWithBrowser()` to wait for `div.elementor-accordion-item` (up to 15 s) before rejecting an initial HTTP `>= 400` response from `BrowserPool.navigate()`, tracking main-frame navigation responses so a resolved challenge returns the rendered listings (or `empty` if the post-challenge 200 page has no openings) while an unresolved 4xx/5xx still surfaces as an error.
+- Restricted `page.route` off-domain navigation blocking to main-frame requests (`req.frame() === page.mainFrame()`) so off-domain challenge iframes can load, enabled `headful: true` on `BrowserPool.getPage()`, and guarded context teardown so shared persistent contexts (`context.browser() === null`) remain open.
+
+**Files:** `packages/plugins/source-company-xgsenergy/src/xgsenergy.service.ts`, `packages/plugins/source-company-xgsenergy/__tests__/xgsenergy.service.spec.ts`, `docs/log.md`.
+
 ## 2026-12-25 — Spec 5177: `descriptionDepth: 'board'` rollout, validation & store description overwrite protection
 
 ### Store overwrite protection, `@IsIn` + GraphQL `descriptionDepth`, shared budget helper, and 31 US detail-fetching ATS plugins
