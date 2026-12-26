@@ -173,6 +173,14 @@ describe('NavierMaritimeService', () => {
     const byLoc = await service.scrape(new ScraperInputDto({ location: 'washington' }));
     expect(byLoc.jobs.map((j) => j.title)).toEqual(['Senior Director, Government Partnerships']);
 
+    const byFullState = await service.scrape(new ScraperInputDto({ location: 'Alameda, California' }));
+    expect(byFullState.jobs).toHaveLength(5);
+
+    const byDcPunctuated = await service.scrape(new ScraperInputDto({ location: 'Washington, D.C.' }));
+    expect(byDcPunctuated.jobs.map((j) => j.title)).toEqual([
+      'Senior Director, Government Partnerships',
+    ]);
+
     const paged = await service.scrape(new ScraperInputDto({ offset: 1, resultsWanted: 2 }));
     expect(paged.jobs.map((j) => j.title)).toEqual([
       'Head of Production',

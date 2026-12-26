@@ -45,14 +45,14 @@ export class NavierMaritimeService implements IScraper {
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
-      if (jobs.length === 0) {
+      const roles = await this.fetchJobs(input);
+      if (roles.length === 0) {
         return new JobResponseDto(
           [],
           new ScrapeDiagnostics('empty', 'no career roles on the Navier careers page'),
         );
       }
-      const out = this.applyInput(jobs, input);
+      const out = this.applyInput(roles, input);
       this.logger.log(`Navier: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
     } catch (error: unknown) {
@@ -62,7 +62,9 @@ export class NavierMaritimeService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(
+    input: ScraperInputDto,
+  ): Promise<Array<{ job: JobPostDto; rawLocation: string }>> {
     const timeoutSeconds = input.requestTimeout ?? NAVIERMARITIME_DEFAULT_TIMEOUT_SECONDS;
     const client = createHttpClient({
       proxies: input.proxies,
@@ -92,16 +94,19 @@ export class NavierMaritimeService implements IScraper {
     return pinned;
   }
 
-  private parseRoles($: cheerio.CheerioAPI, careersUrl: string): JobPostDto[] {
-    const jobs: JobPostDto[] = [];
+  private parseRoles(
+    $: cheerio.CheerioAPI,
+    careersUrl: string,
+  ): Array<{ job: JobPostDto; rawLocation: string }> {
+    const roles: Array<{ job: JobPostDto; rawLocation: string }> = [];
     const seenSlugs = new Map<string, number>();
 
     $(NAVIERMARITIME_ROLE_SELECTOR).each((_, el) => {
-      const job = this.parseRole($, $(el), careersUrl, seenSlugs);
-      if (job) jobs.push(job);
+      const role = this.parseRole($, $(el), careersUrl, seenSlugs);
+      if (role) roles.push(role);
     });
 
-    return jobs;
+    return roles;
   }
 
   private parseRole(
@@ -109,7 +114,7 @@ export class NavierMaritimeService implements IScraper {
     item: cheerio.Cheerio<AnyNode>,
     careersUrl: string,
     seenSlugs: Map<string, number>,
-  ): JobPostDto | null {
+  ): { job: JobPostDto; rawLocation: string } | null {
     const headerText = this.normalize(item.find(NAVIERMARITIME_TITLE_SELECTOR).first().text());
     const segments = headerText
       .split(NAVIERMARITIME_SEGMENT_SPLIT_RE)
@@ -134,7 +139,7 @@ export class NavierMaritimeService implements IScraper {
     seenSlugs.set(baseSlug, count);
     const uniqueSlug = count === 1 ? baseSlug : `${baseSlug}-${count}`;
 
-    return new JobPostDto({
+    const job = new JobPostDto({
       id: `naviermaritime-${uniqueSlug}`,
       atsId: uniqueSlug,
       site: Site.NAVIERMARITIME,
@@ -150,6 +155,8 @@ export class NavierMaritimeService implements IScraper {
       ...(department ? { department } : {}),
       ...(description ? { description } : {}),
     });
+
+    return { job, rawLocation };
   }
 
   private resolveApplyUrl(rawHref: string, careersUrl: string): string {
@@ -203,12 +210,15 @@ export class NavierMaritimeService implements IScraper {
     );
   }
 
-  private applyInput(jobs: JobPostDto[], input: ScraperInputDto): JobPostDto[] {
-    let filtered = jobs;
+  private applyInput(
+    roles: Array<{ job: JobPostDto; rawLocation: string }>,
+    input: ScraperInputDto,
+  ): JobPostDto[] {
+    let filtered = roles;
 
     const searchTerm = this.normalize(input.searchTerm).toLowerCase();
     if (searchTerm) {
-      filtered = filtered.filter((job) =>
+      filtered = filtered.filter(({ job }) =>
         [job.title, job.department, job.description].some((value) =>
           this.normalize(value).toLowerCase().includes(searchTerm),
         ),
@@ -217,16 +227,27 @@ export class NavierMaritimeService implements IScraper {
 
     const locationTerm = this.normalize(input.location).toLowerCase();
     if (locationTerm) {
-      filtered = filtered.filter((job) =>
-        (job.locations?.length ? job.locations : job.location ? [job.location] : []).some((loc) =>
-          this.normalize(loc.displayLocation()).toLowerCase().includes(locationTerm),
-        ),
-      );
+      const normalizedTerm = this.normalize(
+        parseLocationText(locationTerm)?.location?.displayLocation(),
+      ).toLowerCase();
+      filtered = filtered.filter(({ job, rawLocation }) => {
+        const candidates = [
+          rawLocation,
+          ...(job.locations?.length ? job.locations : job.location ? [job.location] : []).map(
+            (loc) => loc.displayLocation(),
+          ),
+        ].map((v) => this.normalize(v).toLowerCase());
+        return candidates.some(
+          (candidate) =>
+            candidate.includes(locationTerm) ||
+            (normalizedTerm ? candidate.includes(normalizedTerm) : false),
+        );
+      });
     }
 
     const offset = this.nonNegativeInt(input.offset, 0);
     const requested = this.nonNegativeInt(input.resultsWanted, 100);
-    return filtered.slice(offset, offset + requested);
+    return filtered.slice(offset, offset + requested).map(({ job }) => job);
   }
 
   private nonNegativeInt(value: unknown, fallback: number): number {
