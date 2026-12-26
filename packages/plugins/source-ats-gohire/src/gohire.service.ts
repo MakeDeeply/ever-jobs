@@ -18,6 +18,7 @@ import {
   markdownConverter,
   extractEmails,
   parseLocationText,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -114,10 +115,18 @@ export class GoHireService implements IScraper {
       }
 
       // Bounded concurrent fan-out to hydrate each role's detail payload.
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: candidates.length,
+        maxBudget: candidates.length,
+      });
       for (let i = 0; i < candidates.length; i += GOHIRE_MAX_CONCURRENCY) {
         const chunk = candidates.slice(i, i + GOHIRE_MAX_CONCURRENCY);
         const settled = await Promise.allSettled(
-          chunk.map((job) => this.hydrate(client, slug, job)),
+          chunk.map((job, idx) =>
+            i + idx < detailBudget
+              ? this.hydrate(client, slug, job)
+              : Promise.resolve(null),
+          ),
         );
         for (let j = 0; j < settled.length; j++) {
           const result = settled[j];

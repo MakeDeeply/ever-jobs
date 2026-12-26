@@ -18,6 +18,7 @@ import {
   extractEmails,
   parseLocationText,
   randomSleep,
+  resolveDescriptionDepthBudget,
   toDateOnly,
   toLocationDto,
   toLocationDtos,
@@ -116,6 +117,10 @@ export class PrescreenService implements IScraper {
       }
 
       const wanted = listing.slice(0, resultsWanted);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
 
       // Bounded concurrent fan-out over the detail pages.
       for (let i = 0; i < wanted.length; i += PRESCREEN_MAX_CONCURRENCY) {
@@ -123,7 +128,9 @@ export class PrescreenService implements IScraper {
         const chunk = wanted.slice(i, i + PRESCREEN_MAX_CONCURRENCY);
 
         const settled = await Promise.allSettled(
-          chunk.map((item) => this.fetchJob(client, host, item)),
+          chunk.map((item, idx) =>
+            this.fetchJob(client, host, item, i + idx < detailBudget),
+          ),
         );
 
         for (const result of settled) {
@@ -147,7 +154,10 @@ export class PrescreenService implements IScraper {
           }
         }
 
-        if (i + PRESCREEN_MAX_CONCURRENCY < wanted.length && jobPosts.length < resultsWanted) {
+        if (
+          i + PRESCREEN_MAX_CONCURRENCY < Math.min(wanted.length, detailBudget) &&
+          jobPosts.length < resultsWanted
+        ) {
           await randomSleep(PRESCREEN_REQUEST_DELAY_MS, PRESCREEN_REQUEST_DELAY_MS * 2);
         }
       }
@@ -268,6 +278,7 @@ export class PrescreenService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     host: string,
     item: PrescreenListingItem,
+    shouldFetchDetail = true,
   ): Promise<PrescreenJob | null> {
     const token = item.token;
     if (!token) return null;
@@ -275,26 +286,29 @@ export class PrescreenService implements IScraper {
     const detailUrl = item.detailUrl ?? `${host}${PRESCREEN_JOB_DETAIL_PATH.replace('{token}', token)}`;
 
     let ld: PrescreenJobPostingLd | null = null;
-    try {
-      const response = await client.get<string>(detailUrl, { responseType: 'text' });
-      const html = typeof response.data === 'string' ? response.data : '';
-      ld = this.extractJsonLd(html);
-    } catch (err: any) {
-      this.logger.warn(`Prescreen: detail fetch failed for ${token}: ${err.message}`);
-    }
-
-    // Full description body (best-effort; degrade to JSON-LD summary on failure).
     let descriptionHtml: string | null = null;
-    try {
-      const fullPath = PRESCREEN_JOB_FULL_PATH.replace('{token}', encodeURIComponent(token));
-      const fullResponse = await client.get<string>(`${host}${fullPath}`, {
-        params: { ...PRESCREEN_FULL_QUERY },
-        responseType: 'text',
-      });
-      const fullHtml = typeof fullResponse.data === 'string' ? fullResponse.data : '';
-      descriptionHtml = this.extractDescriptionFragment(fullHtml);
-    } catch (err: any) {
-      this.logger.warn(`Prescreen: full-ad fetch failed for ${token}: ${err.message}`);
+
+    if (shouldFetchDetail) {
+      try {
+        const response = await client.get<string>(detailUrl, { responseType: 'text' });
+        const html = typeof response.data === 'string' ? response.data : '';
+        ld = this.extractJsonLd(html);
+      } catch (err: any) {
+        this.logger.warn(`Prescreen: detail fetch failed for ${token}: ${err.message}`);
+      }
+
+      // Full description body (best-effort; degrade to JSON-LD summary on failure).
+      try {
+        const fullPath = PRESCREEN_JOB_FULL_PATH.replace('{token}', encodeURIComponent(token));
+        const fullResponse = await client.get<string>(`${host}${fullPath}`, {
+          params: { ...PRESCREEN_FULL_QUERY },
+          responseType: 'text',
+        });
+        const fullHtml = typeof fullResponse.data === 'string' ? fullResponse.data : '';
+        descriptionHtml = this.extractDescriptionFragment(fullHtml);
+      } catch (err: any) {
+        this.logger.warn(`Prescreen: full-ad fetch failed for ${token}: ${err.message}`);
+      }
     }
 
     if (!descriptionHtml && ld?.description) {

@@ -19,6 +19,7 @@ import {
   extractEmails,
   parseLocationText,
   randomSleep,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -115,12 +116,20 @@ export class AppliedService implements IScraper {
       this.logger.log(`Applied: found ${links.length} job links for ${orgPath}`);
 
       const limited = links.slice(0, resultsWanted);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: limited.length,
+        maxBudget: limited.length,
+      });
 
       // Fan-out detail fetches in bounded concurrent batches.
       for (let i = 0; i < limited.length; i += APPLIED_MAX_CONCURRENCY) {
         const batch = limited.slice(i, i + APPLIED_MAX_CONCURRENCY);
         const settled = await Promise.allSettled(
-          batch.map((link) => this.fetchJobDetail(client, link)),
+          batch.map((link, idx) =>
+            i + idx < detailBudget
+              ? this.fetchJobDetail(client, link)
+              : Promise.resolve(null),
+          ),
         );
 
         for (let j = 0; j < settled.length; j++) {
@@ -155,7 +164,7 @@ export class AppliedService implements IScraper {
           }
         }
 
-        if (i + APPLIED_MAX_CONCURRENCY < limited.length) {
+        if (i + APPLIED_MAX_CONCURRENCY < Math.min(limited.length, detailBudget)) {
           await randomSleep(APPLIED_REQUEST_DELAY_MS, APPLIED_REQUEST_DELAY_MS * 2);
         }
       }

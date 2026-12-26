@@ -16,6 +16,7 @@ import {
   htmlToPlainText,
   markdownConverter,
   extractEmails,
+  resolveDescriptionDepthBudget,
   toDateOnly,
   toLocationDtos,
 } from '@ever-jobs/common';
@@ -110,8 +111,20 @@ export class TaleezService implements IScraper {
 
       // 2) Fetch + parse each role's detail page (JSON-LD). Fan-out with allSettled
       //    so one bad role never fails the batch.
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: links.length,
+        maxBudget: links.length,
+      });
       const settled = await Promise.allSettled(
-        links.map((link) => this.fetchAndProcess(client, link, tenant, input.descriptionFormat)),
+        links.map((link, idx) =>
+          this.fetchAndProcess(
+            client,
+            link,
+            tenant,
+            input.descriptionFormat,
+            idx < detailBudget,
+          ),
+        ),
       );
 
       const jobPosts: JobPostDto[] = [];
@@ -258,7 +271,16 @@ export class TaleezService implements IScraper {
     link: TaleezJobLink,
     tenant: string,
     format: DescriptionFormat | undefined,
+    shouldFetchDetail = true,
   ): Promise<JobPostDto | null> {
+    if (!shouldFetchDetail) {
+      const job = this.normaliseJob(link, null, '', tenant);
+      if (!job.title) {
+        job.title = this.deriveCompanyName(link.slug);
+      }
+      return this.processJob(job, tenant, format);
+    }
+
     const html = await this.fetchHtml(client, link.url, tenant);
     if (html == null) return null;
 

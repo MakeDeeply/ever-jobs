@@ -18,6 +18,7 @@ import {
   extractEmails,
   parseLocationText,
   randomSleep,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   RECRUITIS_CAREERS_BASE,
@@ -148,11 +149,16 @@ export class RecruitisService implements IScraper {
       }
 
       const wanted = items.slice(0, resultsWanted);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
       const jobPosts = await this.fetchDescriptionsAndMap(
         client,
         wanted,
         companyName,
         input.descriptionFormat,
+        detailBudget,
       );
 
       const trimmed = jobPosts.slice(0, resultsWanted);
@@ -162,11 +168,17 @@ export class RecruitisService implements IScraper {
       this.logger.error(`Recruitis scrape error for ${tenant}: ${err.message}`);
       // Best-effort: map whatever listing items we already collected.
       try {
+        const partialWanted = items.slice(0, resultsWanted);
+        const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+          defaultBudget: partialWanted.length,
+          maxBudget: partialWanted.length,
+        });
         const jobPosts = await this.fetchDescriptionsAndMap(
           client,
-          items.slice(0, resultsWanted),
+          partialWanted,
           companyName,
           input.descriptionFormat,
+          detailBudget,
         );
         return new JobResponseDto(jobPosts.slice(0, resultsWanted), classifyScrapeError(err));
       } catch {
@@ -263,6 +275,7 @@ export class RecruitisService implements IScraper {
     items: RecruitisJobListItem[],
     companyName: string,
     format: DescriptionFormat | undefined,
+    detailBudget: number = items.length,
   ): Promise<JobPostDto[]> {
     const out: JobPostDto[] = [];
     if (items.length === 0) return out;
@@ -270,7 +283,11 @@ export class RecruitisService implements IScraper {
     for (let i = 0; i < items.length; i += RECRUITIS_MAX_CONCURRENCY) {
       const chunk = items.slice(i, i + RECRUITIS_MAX_CONCURRENCY);
       const detailResults = await Promise.allSettled(
-        chunk.map((item) => this.fetchJobDetail(client, item)),
+        chunk.map((item, idx) =>
+          i + idx < detailBudget
+            ? this.fetchJobDetail(client, item)
+            : Promise.resolve(null),
+        ),
       );
 
       for (let j = 0; j < chunk.length; j += 1) {
@@ -296,7 +313,7 @@ export class RecruitisService implements IScraper {
         }
       }
 
-      if (i + RECRUITIS_MAX_CONCURRENCY < items.length) {
+      if (i + RECRUITIS_MAX_CONCURRENCY < Math.min(items.length, detailBudget)) {
         await randomSleep(RECRUITIS_REQUEST_DELAY_MS, RECRUITIS_REQUEST_DELAY_MS * 2);
       }
     }

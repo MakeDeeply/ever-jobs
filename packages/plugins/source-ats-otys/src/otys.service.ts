@@ -16,6 +16,7 @@ import {
   htmlToPlainText,
   markdownConverter,
   extractEmails,
+  resolveDescriptionDepthBudget,
   toDateOnly,
   toLocationDto,
 } from '@ever-jobs/common';
@@ -110,8 +111,14 @@ export class OtysService implements IScraper {
       const slice = links.slice(0, limit);
 
       // Fan out the per-role detail fetches; a single failure must not nuke the batch.
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: slice.length,
+        maxBudget: slice.length,
+      });
       const settled = await Promise.allSettled(
-        slice.map((link) => this.processLink(client, host, link, input.descriptionFormat)),
+        slice.map((link, idx) =>
+          this.processLink(client, host, link, input.descriptionFormat, idx < detailBudget),
+        ),
       );
 
       for (const result of settled) {
@@ -202,8 +209,9 @@ export class OtysService implements IScraper {
     host: string,
     link: OtysJobLink,
     format: DescriptionFormat | undefined,
+    shouldFetchDetail = true,
   ): Promise<JobPostDto | null> {
-    const html = await this.fetchHtml(client, link.url, host);
+    const html = shouldFetchDetail ? await this.fetchHtml(client, link.url, host) : null;
     const job = this.parseDetail(html, host, link);
     return this.processJob(job, host, format);
   }

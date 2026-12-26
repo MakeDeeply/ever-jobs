@@ -18,6 +18,7 @@ import {
   extractEmails,
   parseLocationText,
   randomSleep,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -129,6 +130,12 @@ export class DigitalRecruitersService implements IScraper {
         return new JobResponseDto([]);
       }
 
+      const detailBudget = {
+        remaining: resolveDescriptionDepthBudget(input.descriptionDepth, {
+          defaultBudget: resultsWanted,
+          maxBudget: resultsWanted,
+        }),
+      };
       const { items: firstItems, count } = firstResult;
       await this.fetchDetailsAndCollect(
         client,
@@ -141,6 +148,7 @@ export class DigitalRecruitersService implements IScraper {
         input.descriptionFormat,
         seen,
         jobPosts,
+        detailBudget,
       );
 
       const effectiveTotal = Math.min(count || firstItems.length, resultsWanted);
@@ -181,6 +189,7 @@ export class DigitalRecruitersService implements IScraper {
             input.descriptionFormat,
             seen,
             jobPosts,
+            detailBudget,
           );
 
           if (jobPosts.length >= effectiveTotal) break;
@@ -289,11 +298,23 @@ export class DigitalRecruitersService implements IScraper {
     format: DescriptionFormat | undefined,
     seen: Set<string>,
     out: JobPostDto[],
+    detailBudget?: { remaining: number },
   ): Promise<void> {
     if (items.length === 0) return;
 
+    const toFetchCount = detailBudget
+      ? Math.min(items.length, Math.max(0, detailBudget.remaining))
+      : items.length;
+    if (detailBudget) {
+      detailBudget.remaining = Math.max(0, detailBudget.remaining - toFetchCount);
+    }
+
     const detailResults = await Promise.allSettled(
-      items.map((item) => this.fetchJobDetail(client, domainName, locale, item)),
+      items.map((item, idx) =>
+        idx < toFetchCount
+          ? this.fetchJobDetail(client, domainName, locale, item)
+          : Promise.resolve(null),
+      ),
     );
 
     for (let i = 0; i < items.length; i += 1) {

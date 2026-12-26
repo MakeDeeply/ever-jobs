@@ -18,6 +18,7 @@ import {
   extractEmails,
   parseLocationText,
   randomSleep,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -105,7 +106,22 @@ export class TribepadService implements IScraper {
       }
 
       const { items: firstItems, total } = firstResult;
-      await this.collectItems(firstItems, host, companyName, input.descriptionFormat, client, seen, jobPosts);
+      const detailBudget = {
+        remaining: resolveDescriptionDepthBudget(input.descriptionDepth, {
+          defaultBudget: resultsWanted,
+          maxBudget: resultsWanted,
+        }),
+      };
+      await this.collectItems(
+        firstItems,
+        host,
+        companyName,
+        input.descriptionFormat,
+        client,
+        seen,
+        jobPosts,
+        detailBudget,
+      );
 
       const totalCapped = Math.min(total || jobPosts.length, resultsWanted);
 
@@ -131,6 +147,7 @@ export class TribepadService implements IScraper {
                 client,
                 seen,
                 jobPosts,
+                detailBudget,
               );
             } else if (result.status === 'rejected') {
               this.logger.warn(`Tribepad page fetch failed: ${result.reason?.message ?? result.reason}`);
@@ -353,12 +370,23 @@ export class TribepadService implements IScraper {
     client: ReturnType<typeof createHttpClient>,
     seen: Set<string>,
     out: JobPostDto[],
+    detailBudget?: { remaining: number },
   ): Promise<void> {
     // Fan out detail fetches concurrently (bounded).
     const settled = await Promise.allSettled(
       items.map(async (item) => {
         if (!item.recordId || seen.has(item.recordId)) return null;
-        const detail = await this.fetchDetailPage(client, host, item.recordId);
+        let shouldFetchDetail = true;
+        if (detailBudget) {
+          if (detailBudget.remaining > 0) {
+            detailBudget.remaining -= 1;
+          } else {
+            shouldFetchDetail = false;
+          }
+        }
+        const detail = shouldFetchDetail
+          ? await this.fetchDetailPage(client, host, item.recordId)
+          : null;
         return { item, detail };
       }),
     );

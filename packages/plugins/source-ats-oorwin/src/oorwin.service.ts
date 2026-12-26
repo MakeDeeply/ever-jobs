@@ -18,6 +18,7 @@ import {
   markdownConverter,
   extractEmails,
   randomSleep,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -118,6 +119,12 @@ export class OorwinService implements IScraper {
       }
 
       const { items: firstItems, total, lastPage } = firstResult;
+      const detailBudget = {
+        remaining: resolveDescriptionDepthBudget(input.descriptionDepth, {
+          defaultBudget: resultsWanted,
+          maxBudget: resultsWanted,
+        }),
+      };
 
       // Fetch descriptions for the first page.
       await this.fetchDescriptionsAndCollect(
@@ -129,6 +136,7 @@ export class OorwinService implements IScraper {
         input.descriptionFormat,
         seen,
         jobPosts,
+        detailBudget,
       );
 
       const effectiveTotal = Math.min(total, resultsWanted);
@@ -172,6 +180,7 @@ export class OorwinService implements IScraper {
             input.descriptionFormat,
             seen,
             jobPosts,
+            detailBudget,
           );
 
           if (jobPosts.length >= effectiveTotal) break;
@@ -252,11 +261,23 @@ export class OorwinService implements IScraper {
     format: DescriptionFormat | undefined,
     seen: Set<string>,
     out: JobPostDto[],
+    detailBudget?: { remaining: number },
   ): Promise<void> {
     if (items.length === 0) return;
 
+    const toFetchCount = detailBudget
+      ? Math.min(items.length, Math.max(0, detailBudget.remaining))
+      : items.length;
+    if (detailBudget) {
+      detailBudget.remaining = Math.max(0, detailBudget.remaining - toFetchCount);
+    }
+
     const detailResults = await Promise.allSettled(
-      items.map((item) => this.fetchJobDetail(client, tenant, item)),
+      items.map((item, idx) =>
+        idx < toFetchCount
+          ? this.fetchJobDetail(client, tenant, item)
+          : Promise.resolve(null),
+      ),
     );
 
     for (let i = 0; i < items.length; i += 1) {

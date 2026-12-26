@@ -17,6 +17,7 @@ import {
   markdownConverter,
   extractEmails,
   randomSleep,
+  resolveDescriptionDepthBudget,
   toDateOnly,
   toLocationDto,
 } from '@ever-jobs/common';
@@ -114,10 +115,18 @@ export class HrOnService implements IScraper {
       );
 
       // Bounded concurrent fan-out over detail pages.
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wantedItems.length,
+        maxBudget: wantedItems.length,
+      });
       for (let i = 0; i < wantedItems.length; i += HRON_MAX_CONCURRENCY) {
         const chunk = wantedItems.slice(i, i + HRON_MAX_CONCURRENCY);
         const settled = await Promise.allSettled(
-          chunk.map((item) => this.fetchDetail(client, item)),
+          chunk.map((item, idx) =>
+            i + idx < detailBudget
+              ? this.fetchDetail(client, item)
+              : Promise.resolve(null),
+          ),
         );
 
         for (let j = 0; j < chunk.length; j += 1) {
@@ -146,7 +155,7 @@ export class HrOnService implements IScraper {
           }
         }
 
-        if (i + HRON_MAX_CONCURRENCY < wantedItems.length) {
+        if (i + HRON_MAX_CONCURRENCY < Math.min(wantedItems.length, detailBudget)) {
           await randomSleep(HRON_REQUEST_DELAY_MS, HRON_REQUEST_DELAY_MS * 2);
         }
       }

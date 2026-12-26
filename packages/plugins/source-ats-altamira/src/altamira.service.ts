@@ -16,6 +16,7 @@ import {
   htmlToPlainText,
   markdownConverter,
   extractEmails,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   ALTAMIRA_ROOT_DOMAIN,
@@ -103,12 +104,22 @@ export class AltamiraService implements IScraper {
 
       // Enrich each role's description from its detail page — best-effort, in
       // parallel, tolerating per-role failures (Promise.allSettled, never .all).
-      const settled = await Promise.allSettled(
-        items.map((item) => this.enrichDescription(client, item)),
-      );
-      const descriptions = settled.map((r) =>
-        r.status === 'fulfilled' ? r.value : null,
-      );
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: items.length,
+        maxBudget: items.length,
+      });
+      const toEnrich = items.slice(0, detailBudget);
+      const settled =
+        toEnrich.length > 0
+          ? await Promise.allSettled(
+              toEnrich.map((item) => this.enrichDescription(client, item)),
+            )
+          : [];
+      const descriptions = items.map((_, i) => {
+        if (i >= settled.length) return null;
+        const r = settled[i];
+        return r.status === 'fulfilled' ? r.value : null;
+      });
 
       for (let i = 0; i < items.length; i++) {
         try {

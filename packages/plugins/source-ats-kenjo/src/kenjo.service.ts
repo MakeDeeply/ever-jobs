@@ -16,6 +16,7 @@ import {
   htmlToPlainText,
   markdownConverter,
   extractEmails,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -120,6 +121,10 @@ export class KenjoService implements IScraper {
       const positions = Array.isArray(listed.activePositions) ? listed.activePositions : [];
 
       const seen = new Set<string>();
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: KENJO_MAX_DETAIL_FETCHES,
+        maxBudget: KENJO_MAX_DETAIL_FETCHES,
+      });
       let detailFetches = 0;
 
       for (const summary of positions) {
@@ -135,7 +140,7 @@ export class KenjoService implements IScraper {
           // with no body rather than dropping it. Bound the detail fan-out.
           let detail: KenjoPosition | null = null;
           const customUrl = this.cleanText(summary?.customUrl);
-          if (customUrl && detailFetches < KENJO_MAX_DETAIL_FETCHES) {
+          if (customUrl && detailFetches < detailBudget) {
             detailFetches++;
             detail = await this.fetchPositionDetail(client, origin, tenant, customUrl);
           }

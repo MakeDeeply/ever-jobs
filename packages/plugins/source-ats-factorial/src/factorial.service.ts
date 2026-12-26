@@ -18,6 +18,7 @@ import {
   extractEmails,
   parseLocationText,
   randomSleep,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   FACTORIAL_HOST_TEMPLATES,
@@ -144,7 +145,14 @@ export class FactorialService implements IScraper {
 
       // Fan out concurrent detail-page fetches.
       const seen = new Set<string>();
-      const detailMap = await this.fetchDetails(client, capped);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: capped.length,
+        maxBudget: capped.length,
+      });
+      const detailMap =
+        detailBudget > 0
+          ? await this.fetchDetails(client, capped.slice(0, detailBudget))
+          : new Map<string, FactorialDetailJob>();
 
       for (const indexJob of capped) {
         try {

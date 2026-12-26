@@ -17,6 +17,7 @@ import {
   markdownConverter,
   extractEmails,
   parseLocationText,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -106,8 +107,16 @@ export class OleeoService implements IScraper {
       }
 
       // Fan out to each detail page; Promise.allSettled so one bad page never nukes the batch.
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: items.length,
+        maxBudget: items.length,
+      });
       const settled = await Promise.allSettled(
-        items.map((item) => this.hydrateDetail(client, item, tenant)),
+        items.map((item, idx) =>
+          idx < detailBudget
+            ? this.hydrateDetail(client, item, tenant)
+            : Promise.resolve(item),
+        ),
       );
 
       for (let i = 0; i < settled.length; i++) {

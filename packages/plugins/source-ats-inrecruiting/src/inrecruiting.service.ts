@@ -17,6 +17,7 @@ import {
   markdownConverter,
   extractEmails,
   parseLocationText,
+  resolveDescriptionDepthBudget,
   toDateOnly,
   toLocationDtos,
 } from '@ever-jobs/common';
@@ -119,8 +120,20 @@ export class InRecruitingService implements IScraper {
       }
 
       // Fan out across role detail pages; a single failure must not nuke the batch.
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: items.length,
+        maxBudget: items.length,
+      });
       const settled = await Promise.allSettled(
-        items.map((item) => this.fetchAndProcess(client, item, target, input.descriptionFormat)),
+        items.map((item, idx) =>
+          this.fetchAndProcess(
+            client,
+            item,
+            target,
+            input.descriptionFormat,
+            idx < detailBudget,
+          ),
+        ),
       );
 
       for (const result of settled) {
@@ -148,10 +161,11 @@ export class InRecruitingService implements IScraper {
     item: InRecruitingListItem,
     target: ResolvedTarget,
     format: DescriptionFormat | undefined,
+    shouldFetchDetail = true,
   ): Promise<JobPostDto | null> {
     const detailUrl = this.cleanText(item.url);
     let detailHtml: string | null = null;
-    if (detailUrl) {
+    if (shouldFetchDetail && detailUrl) {
       detailHtml = await this.fetchHtml(client, detailUrl, target.tenant);
     }
     const job = this.normaliseJob(item, detailHtml, target);

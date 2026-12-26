@@ -17,6 +17,7 @@ import {
   markdownConverter,
   extractEmails,
   randomSleep,
+  resolveDescriptionDepthBudget,
   toDateOnly,
   toLocationDto,
 } from '@ever-jobs/common';
@@ -136,12 +137,17 @@ export class ConcludisService implements IScraper {
       }
 
       const wanted = rows.slice(0, resultsWanted);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
       const jobPosts = await this.enrichAndMap(
         client,
         wanted,
         host,
         fallbackCompanyName,
         input.descriptionFormat,
+        detailBudget,
       );
 
       this.logger.log(`Concludis total: ${jobPosts.length} jobs for ${fallbackCompanyName}`);
@@ -273,13 +279,18 @@ export class ConcludisService implements IScraper {
     host: string,
     fallbackCompanyName: string,
     format: DescriptionFormat | undefined,
+    detailBudget: number = rows.length,
   ): Promise<JobPostDto[]> {
     const out: JobPostDto[] = [];
 
     for (let i = 0; i < rows.length; i += CONCLUDIS_MAX_CONCURRENCY) {
       const chunk = rows.slice(i, i + CONCLUDIS_MAX_CONCURRENCY);
       const details = await Promise.allSettled(
-        chunk.map((row) => this.fetchDetailLd(client, row)),
+        chunk.map((row, idx) =>
+          i + idx < detailBudget
+            ? this.fetchDetailLd(client, row)
+            : Promise.resolve(null),
+        ),
       );
 
       for (let j = 0; j < chunk.length; j += 1) {
@@ -302,7 +313,7 @@ export class ConcludisService implements IScraper {
         }
       }
 
-      if (i + CONCLUDIS_MAX_CONCURRENCY < rows.length) {
+      if (i + CONCLUDIS_MAX_CONCURRENCY < Math.min(rows.length, detailBudget)) {
         await randomSleep(CONCLUDIS_REQUEST_DELAY_MS, CONCLUDIS_REQUEST_DELAY_MS * 2);
       }
     }

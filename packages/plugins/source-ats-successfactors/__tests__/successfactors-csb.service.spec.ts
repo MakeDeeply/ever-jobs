@@ -458,4 +458,36 @@ describe('SuccessFactorsService — Career Site Builder reader', () => {
     expect(maxActive).toBeGreaterThan(1);
     expect(maxActive).toBeLessThanOrEqual(10);
   });
+
+  it('skips CSB detail HTML fetches when descriptionDepth is board', async () => {
+    const pages = new Map<number, string>([
+      [
+        0,
+        tilePage([
+          tile('9001', 'principal-engineer', 'Principal Engineer'),
+          tile('9002', 'staff-designer', 'Staff Designer'),
+        ]),
+      ],
+    ]);
+
+    let detailFetches = 0;
+    class CountingService extends TestSuccessFactorsService {
+      protected async fetchCsbDetailHtml(url: string): Promise<string> {
+        detailFetches += 1;
+        return super.fetchCsbDetailHtml(url);
+      }
+    }
+
+    const svc = new CountingService(pages, new Map());
+    const input = new ScraperInputDto();
+    input.companyUrl = 'https://careers.example.com';
+    input.descriptionDepth = 'board';
+
+    const res = await svc.scrape(input);
+    expect(res.diagnostics).toBeUndefined();
+    expect(res.jobs).toHaveLength(2);
+    expect(res.jobs[0].title).toBe('Principal Engineer');
+    expect(res.jobs[0].jobUrl).toContain('/job/principal-engineer/9001/');
+    expect(detailFetches).toBe(0);
+  });
 });

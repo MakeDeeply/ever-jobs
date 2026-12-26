@@ -16,6 +16,7 @@ import {
   htmlToPlainText,
   markdownConverter,
   extractEmails,
+  resolveDescriptionDepthBudget,
   toDateOnly,
   toLocationDto,
 } from '@ever-jobs/common';
@@ -120,10 +121,21 @@ export class KekaService implements IScraper {
       }
 
       const wanted = normalised.slice(0, resultsWanted);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
 
-      for (const job of wanted) {
+      for (let i = 0; i < wanted.length; i += 1) {
+        const job = wanted[i];
         try {
-          const post = await this.processJob(client, job, tenant, input.descriptionFormat);
+          const post = await this.processJob(
+            client,
+            job,
+            tenant,
+            input.descriptionFormat,
+            i < detailBudget,
+          );
           if (post) jobPosts.push(post);
         } catch (err: any) {
           this.logger.warn(`Error processing Keka job ${job.jobId}: ${err.message}`);
@@ -237,8 +249,11 @@ export class KekaService implements IScraper {
     job: KekaJob,
     tenant: string,
     format: DescriptionFormat | undefined,
+    shouldFetchDetail = true,
   ): Promise<JobPostDto | null> {
-    const enriched = await this.enrichFromDetail(client, job);
+    const enriched = shouldFetchDetail
+      ? await this.enrichFromDetail(client, job)
+      : job;
 
     const title = enriched.title;
     if (!title) return null;

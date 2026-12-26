@@ -17,6 +17,7 @@ import {
   extractEmails,
   parseLocationText,
   randomSleep,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -120,13 +121,21 @@ export class TeamdashService implements IScraper {
       // Trim the candidate list to what the caller wants before fanning out to
       // detail pages, so we never fetch more detail than necessary.
       const wanted = feedItems.slice(0, resultsWanted);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wanted.length,
+        maxBudget: wanted.length,
+      });
 
       for (let i = 0; i < wanted.length; i += TEAMDASH_MAX_CONCURRENCY) {
         if (jobPosts.length >= resultsWanted) break;
         const chunk = wanted.slice(i, i + TEAMDASH_MAX_CONCURRENCY);
 
         const detailResults = await Promise.allSettled(
-          chunk.map((item) => this.fetchDetailLanding(client, item)),
+          chunk.map((item, idx) =>
+            i + idx < detailBudget
+              ? this.fetchDetailLanding(client, item)
+              : Promise.resolve(null),
+          ),
         );
 
         for (let j = 0; j < chunk.length; j += 1) {
@@ -164,7 +173,7 @@ export class TeamdashService implements IScraper {
 
         if (
           jobPosts.length < resultsWanted &&
-          i + TEAMDASH_MAX_CONCURRENCY < wanted.length
+          i + TEAMDASH_MAX_CONCURRENCY < Math.min(wanted.length, detailBudget)
         ) {
           await randomSleep(TEAMDASH_REQUEST_DELAY_MS, TEAMDASH_REQUEST_DELAY_MS * 2);
         }
