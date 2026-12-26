@@ -11,7 +11,7 @@ import {
   Site,
   DescriptionFormat,
 } from '@ever-jobs/models';
-import { createHttpClient, extractEmails, htmlToPlainText, markdownConverter, parseLocationText, toDateOnly } from '@ever-jobs/common';
+import { createHttpClient, extractEmails, htmlToPlainText, markdownConverter, parseLocationText, resolveDescriptionDepthBudget, toDateOnly } from '@ever-jobs/common';
 import {
   ZIMYO_ROOT_DOMAIN,
   ZIMYO_API_BASE,
@@ -128,6 +128,11 @@ export class ZimyoService implements IScraper {
       }
 
       const seen = new Set<string>();
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: resultsWanted,
+        maxBudget: resultsWanted,
+      });
+      let detailFetches = 0;
       for (const item of items) {
         if (jobPosts.length >= resultsWanted) break;
         try {
@@ -138,8 +143,12 @@ export class ZimyoService implements IScraper {
             brandName,
             input.descriptionFormat,
             seen,
+            detailFetches < detailBudget,
           );
-          if (post) jobPosts.push(post);
+          if (post) {
+            if (detailFetches < detailBudget) detailFetches += 1;
+            jobPosts.push(post);
+          }
         } catch (err: any) {
           this.logger.warn(`Error processing Zimyo role ${item?.JOB_ID}: ${err.message}`);
         }
@@ -288,6 +297,7 @@ export class ZimyoService implements IScraper {
     brandName: string,
     format: DescriptionFormat | undefined,
     seen: Set<string>,
+    shouldFetchDetail = true,
   ): Promise<JobPostDto | null> {
     const atsId = this.numToText(item.JOB_ID);
     if (!atsId) return null;
@@ -296,7 +306,7 @@ export class ZimyoService implements IScraper {
 
     // Enrich with the rich detail record (HTML body + structured workplace type). The
     // list fields remain the fallback when the detail call degrades.
-    const detail = await this.fetchJobDetail(client, atsId);
+    const detail = shouldFetchDetail ? await this.fetchJobDetail(client, atsId) : null;
     const job = this.normaliseItem(item, detail, orgId, brandName);
     if (!job) return null;
     return this.processJob(job, orgId, format);

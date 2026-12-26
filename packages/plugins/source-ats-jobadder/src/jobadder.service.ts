@@ -18,6 +18,7 @@ import {
   extractEmails,
   parseLocationText,
   randomSleep,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -92,7 +93,13 @@ export class JobAdderService implements IScraper {
       const listings = this.parseListings(listingHtml, tenant).slice(0, resultsWanted);
 
       // Enrich each role with its full detail-page description, bounded fan-out.
-      await this.enrichDescriptions(client, listings);
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: listings.length,
+        maxBudget: listings.length,
+      });
+      if (detailBudget > 0) {
+        await this.enrichDescriptions(client, listings.slice(0, detailBudget));
+      }
 
       for (const listing of listings) {
         try {

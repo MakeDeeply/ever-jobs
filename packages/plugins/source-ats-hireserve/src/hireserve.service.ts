@@ -17,6 +17,7 @@ import {
   markdownConverter,
   extractEmails,
   parseLocationText,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -127,8 +128,20 @@ export class HireserveService implements IScraper {
       }
 
       // Fan out the per-role detail fetches; a single bad role must not nuke the run.
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: items.length,
+        maxBudget: items.length,
+      });
       const settled = await Promise.allSettled(
-        items.map((item) => this.processItem(client, item, target, input.descriptionFormat)),
+        items.map((item, idx) =>
+          this.processItem(
+            client,
+            item,
+            target,
+            input.descriptionFormat,
+            idx < detailBudget,
+          ),
+        ),
       );
 
       for (const result of settled) {
@@ -300,8 +313,11 @@ export class HireserveService implements IScraper {
     item: HireserveListingJob,
     target: HireserveTarget,
     format: DescriptionFormat | undefined,
+    shouldFetchDetail = true,
   ): Promise<JobPostDto | null> {
-    const detail = await this.fetchDetail(client, item, target);
+    const detail = shouldFetchDetail
+      ? await this.fetchDetail(client, item, target)
+      : ({} as HireserveJobDetail);
     const job = this.normaliseJob(item, detail, target);
     return this.processJob(job, target, format);
   }

@@ -17,6 +17,7 @@ import {
   markdownConverter,
   extractEmails,
   parseLocationText,
+  resolveDescriptionDepthBudget,
   toDateOnly,
 } from '@ever-jobs/common';
 import {
@@ -139,12 +140,17 @@ export class GreetingService implements IScraper {
           seen.add(job.atsId);
 
           // Best-effort: enrich the role with its HTML job-ad body from the detail API.
-          // Bounded by GREETING_MAX_DETAIL_FETCHES so a large board never blows the CI
-          // budget; a role with no enriched body still surfaces (title/location/links).
+          // Bounded by detailBudget so a large board never blows the CI budget and
+          // board depth skips per-job detail requests; a role with no enriched body
+          // still surfaces (title/location/links).
+          const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+            defaultBudget: GREETING_MAX_DETAIL_FETCHES,
+            maxBudget: GREETING_MAX_DETAIL_FETCHES,
+          });
           if (
             !job.descriptionHtml &&
             workspaceId &&
-            detailFetches < GREETING_MAX_DETAIL_FETCHES
+            detailFetches < detailBudget
           ) {
             detailFetches++;
             const detail = await this.fetchOpeningDetail(client, workspaceId, job.atsId);

@@ -18,6 +18,7 @@ import {
 import {
   createHttpClient,
   randomSleep,
+  resolveDescriptionDepthBudget,
   htmlToPlainText,
   markdownConverter,
   extractEmails,
@@ -365,7 +366,14 @@ export class SuccessFactorsService implements IScraper {
     }
 
     const selected = items.slice(0, resultsWanted);
-    const detailMap = await this.fetchCsbDetails(selected, input);
+    const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+      defaultBudget: selected.length,
+      maxBudget: selected.length,
+    });
+    const detailMap =
+      detailBudget > 0
+        ? await this.fetchCsbDetails(selected.slice(0, detailBudget), input)
+        : new Map<string, SfCsbDetail>();
 
     const jobs: JobPostDto[] = [];
     for (const item of selected) {

@@ -18,6 +18,7 @@ import {
   extractEmails,
   normalizeCountryOnly,
   parseLocationText,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   UMANTIS_ROOT_DOMAIN,
@@ -105,8 +106,21 @@ export class UmantisService implements IScraper {
       }
 
       // Fan out per-role detail fetches; a single failed detail must not nuke the run.
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: items.length,
+        maxBudget: items.length,
+      });
       const settled = await Promise.allSettled(
-        items.map((item) => this.processItem(client, item, host, tenantId, input.descriptionFormat)),
+        items.map((item, idx) =>
+          this.processItem(
+            client,
+            item,
+            host,
+            tenantId,
+            input.descriptionFormat,
+            idx < detailBudget,
+          ),
+        ),
       );
 
       for (const outcome of settled) {
@@ -269,8 +283,9 @@ export class UmantisService implements IScraper {
     host: string,
     tenantId: string,
     format: DescriptionFormat | undefined,
+    shouldFetchDetail = true,
   ): Promise<JobPostDto | null> {
-    const detail = await this.fetchDetail(client, item, host);
+    const detail = shouldFetchDetail ? await this.fetchDetail(client, item, host) : null;
     const job = this.normaliseJob(item, detail, tenantId);
     return this.processJob(job, tenantId, format);
   }

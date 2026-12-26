@@ -145,4 +145,17 @@ describe('FactorialService (unit)', () => {
     const response = await service.scrape(input({ resultsWanted: 1 }));
     expect(response.jobs).toHaveLength(1);
   });
+
+  it('skips per-job detail requests when descriptionDepth is board', async () => {
+    const response = await service.scrape(input({ descriptionDepth: 'board' }));
+
+    expect(response.diagnostics).toBeUndefined();
+    expect(response.jobs).toHaveLength(2);
+    expect(response.jobs[0].id).toBeTruthy();
+    expect(response.jobs[0].title).toBeTruthy();
+    expect(response.jobs[0].jobUrl).toBeTruthy();
+    expect(
+      mockGet.mock.calls.some(([url]: [string]) => url.includes('/job_posting/')),
+    ).toBe(false);
+  });
 });

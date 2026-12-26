@@ -17,6 +17,7 @@ import {
   markdownConverter,
   extractEmails,
   randomSleep,
+  resolveDescriptionDepthBudget,
 } from '@ever-jobs/common';
 import {
   SAGEHR_HOST,
@@ -129,10 +130,18 @@ export class SageHrService implements IScraper {
       }
 
       // Bounded concurrent fan-out over detail pages for enrichment.
+      const detailBudget = resolveDescriptionDepthBudget(input.descriptionDepth, {
+        defaultBudget: wantedItems.length,
+        maxBudget: wantedItems.length,
+      });
       for (let i = 0; i < wantedItems.length; i += SAGEHR_MAX_CONCURRENCY) {
         const chunk = wantedItems.slice(i, i + SAGEHR_MAX_CONCURRENCY);
         const settled = await Promise.allSettled(
-          chunk.map((item) => this.fetchDetail(client, item)),
+          chunk.map((item, idx) =>
+            i + idx < detailBudget
+              ? this.fetchDetail(client, item)
+              : Promise.resolve(null),
+          ),
         );
 
         for (let j = 0; j < chunk.length; j += 1) {
@@ -162,7 +171,7 @@ export class SageHrService implements IScraper {
           }
         }
 
-        if (i + SAGEHR_MAX_CONCURRENCY < wantedItems.length) {
+        if (i + SAGEHR_MAX_CONCURRENCY < Math.min(wantedItems.length, detailBudget)) {
           await randomSleep(SAGEHR_REQUEST_DELAY_MS, SAGEHR_REQUEST_DELAY_MS * 2);
         }
       }

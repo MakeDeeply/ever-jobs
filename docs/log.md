@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-12-26 — Spec 5178: `descriptionDepth: 'board'` rollout across remaining 26 detail-fetching ATS plugins
+
+**Change:**
+- Wired `resolveDescriptionDepthBudget()` from `@ever-jobs/common` across all 26 remaining detail-fetching `source-ats-*` plugins (`altamira`, `applied`, `concludis`, `digitalrecruiters`, `factorial`, `gohire`, `greeting`, `hireserve`, `hron`, `inrecruiting`, `jobadder`, `keka`, `kenjo`, `oleeo`, `oorwin`, `otys`, `prescreen`, `recruitis`, `rexx`, `sagehr`, `successfactors` CSB fallback, `taleez`, `teamdash`, `tribepad`, `umantis`, `zimyo`).
+- In `'board'` mode, every plugin makes zero per-job detail requests, skips inter-batch detail pacing sleeps once `detailBudget` is exhausted, preserves listing fields and valid `{ id, title, jobUrl }` records, and emits no false `'partial'` diagnostics. Paginated plugins (`digitalrecruiters`, `oorwin`, `tribepad`) share a single detail budget across pages.
+- Added offline `board`-mode unit tests across representative plugins (`factorial`, `hireserve`, `prescreen`, `successfactors`, `taleez`, `tribepad`, `zimyo`).
+
+**Files:** `.specify/specs/5178-description-depth-remaining-ats/{spec,plan,tasks}.md`, 26 `packages/plugins/source-ats-*` services & unit specs, `docs/index.md`, `docs/log.md`.
+
 ## 2026-12-26 — `source-company-xgsenergy`, `source-company-rdw`, `source-wellfound`: wait for browser challenge resolution after `BrowserPool.navigate()`
 
 **Change:**
