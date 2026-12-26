@@ -1,5 +1,13 @@
 # Plan: 5179 — source-company-naviermaritime
 
+| Field | Value |
+| --- | --- |
+| Spec ID | 5179 |
+| Slug | source-company-naviermaritime |
+| Status | done |
+| Owner | agent |
+| Created | 2026-12-26 |
+
 ## Architecture
 
 Self-contained company source plugin under `packages/plugins/source-company-naviermaritime/`:
