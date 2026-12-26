@@ -533,27 +533,91 @@ export class RdwService implements IScraper, OnModuleDestroy {
     const timeout = timeoutMs ?? RDW_DEFAULT_TIMEOUT_SECONDS * 1000;
 
     if (page) {
-      const response = await BrowserPool.navigate(page, url, {
-        waitUntil: 'domcontentloaded',
-        timeout,
-      });
-      const html = await page.content();
-      this.assertResponseNotChallenge(html, response);
-      return html;
+      return this.navigateAndReadHtml(page, url, timeout);
     }
 
     const p = await BrowserPool.getPage({ stealth: true, headful: true });
     try {
-      const response = await BrowserPool.navigate(p, url, {
-        waitUntil: 'domcontentloaded',
-        timeout,
-      });
-      const html = await p.content();
-      this.assertResponseNotChallenge(html, response);
-      return html;
+      return await this.navigateAndReadHtml(p, url, timeout);
     } finally {
       await p.close().catch(() => undefined);
     }
+  }
+
+  private async navigateAndReadHtml(
+    page: Page,
+    url: string,
+    timeout: number,
+  ): Promise<string> {
+    let latestMainFrameResponse:
+      | { status: () => number; headers: () => Record<string, string> }
+      | undefined;
+    const onResponse = (res: {
+      request: () => { isNavigationRequest: () => boolean };
+      frame: () => unknown;
+      status: () => number;
+      headers: () => Record<string, string>;
+    }): void => {
+      try {
+        if (res.request().isNavigationRequest() && res.frame() === page.mainFrame()) {
+          latestMainFrameResponse = res;
+        }
+      } catch {
+        // Ignore detached-frame or mock listener errors.
+      }
+    };
+    const listening =
+      typeof page.on === 'function' && typeof page.mainFrame === 'function';
+    if (listening) {
+      page.on('response', onResponse as any);
+    }
+
+    try {
+      const response = await BrowserPool.navigate(page, url, {
+        waitUntil: 'domcontentloaded',
+        timeout,
+      });
+      let html = await page.content();
+      const initialResponse = latestMainFrameResponse ?? response;
+      const initialStatus =
+        typeof initialResponse?.status === 'function'
+          ? initialResponse.status()
+          : undefined;
+      const initialHeaders =
+        typeof initialResponse?.headers === 'function'
+          ? initialResponse.headers()
+          : undefined;
+
+      if (
+        this.detectChallenge(html, initialStatus, initialHeaders) &&
+        typeof page.waitForSelector === 'function'
+      ) {
+        await Promise.resolve(
+          page.waitForSelector(
+            '.job-search-results-card-col, [aria-label="Jobs search results"], script[type="application/ld+json"]',
+            { state: 'attached', timeout: Math.min(timeout, 15_000) },
+          ),
+        ).catch(() => undefined);
+        html = await page.content();
+        if (this.hasRealContent(html)) {
+          return html;
+        }
+      }
+
+      this.assertResponseNotChallenge(html, latestMainFrameResponse ?? response);
+      return html;
+    } finally {
+      if (listening && typeof page.off === 'function') {
+        page.off('response', onResponse as any);
+      }
+    }
+  }
+
+  private hasRealContent(html: string): boolean {
+    return (
+      /job-search-results-card-col|aria-label=["']Jobs search results["']/i.test(html) ||
+      (/application\/ld\+json/i.test(html) && /JobPosting/.test(html))
+    );
   }
 
   private assertResponseNotChallenge(
@@ -591,10 +655,7 @@ export class RdwService implements IScraper, OnModuleDestroy {
       return `HTTP ${status} access blocked`;
     }
 
-    const hasRealContent =
-      /job-search-results-card-col|aria-label=["']Jobs search results["']/i.test(html) ||
-      (/application\/ld\+json/i.test(html) && /JobPosting/.test(html));
-    if (hasRealContent) {
+    if (this.hasRealContent(html)) {
       return null;
     }
 

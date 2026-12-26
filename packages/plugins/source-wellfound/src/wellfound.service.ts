@@ -324,15 +324,56 @@ export class WellfoundService implements IScraper, OnModuleDestroy {
   /** The pre-Spec-1708 transport, behind `WELLFOUND_FETCH_MODE=browser`. One page per scrape. */
   private async fetchWithBrowser(run: ScrapeRun, url: string): Promise<PageFetch> {
     if (!run.page) run.page = await BrowserPool.getPage({ proxy: run.input.proxies?.[0] ?? undefined });
+    const page = run.page;
     this.logger.debug(`Wellfound: navigating to ${url}`);
-    // Through the crawl policy (Spec 1690): pacing, egress guard, robots.txt, abort.
-    const response = await BrowserPool.navigate(run.page, url, { waitUntil: 'domcontentloaded', timeout: run.timeoutMs });
-    const status = response?.status() ?? 200;
-    // The payload is server-rendered: it is in the DOM as soon as the document is.
-    const json = (await run.page.evaluate(NEXT_DATA_SCRIPT)) as string | null;
-    const nd = parseNextDataJson(json);
-    const html = nd ? '' : ((await run.page.content().catch(() => '')) as string);
-    return this.classifyPage(status, nd, html, 'browser');
+
+    let latestMainFrameStatus: number | undefined;
+    const onResponse = (res: {
+      request: () => { isNavigationRequest: () => boolean };
+      frame: () => unknown;
+      status: () => number;
+    }): void => {
+      try {
+        if (res.request().isNavigationRequest() && res.frame() === page.mainFrame()) {
+          latestMainFrameStatus = res.status();
+        }
+      } catch {
+        // Ignore detached-frame or mock listener errors.
+      }
+    };
+    const listening = typeof page.on === 'function' && typeof page.mainFrame === 'function';
+    if (listening) {
+      page.on('response', onResponse as any);
+    }
+
+    try {
+      // Through the crawl policy (Spec 1690): pacing, egress guard, robots.txt, abort.
+      const response = await BrowserPool.navigate(page, url, { waitUntil: 'domcontentloaded', timeout: run.timeoutMs });
+      let status = latestMainFrameStatus ?? response?.status() ?? 200;
+      let json = (await page.evaluate(NEXT_DATA_SCRIPT)) as string | null;
+      let nd = parseNextDataJson(json);
+
+      // If the initial response has no __NEXT_DATA__ (e.g. a 403/503 browser challenge),
+      // wait briefly for the challenge to resolve and attach __NEXT_DATA__ before classifying.
+      if (!nd && status !== 404 && status !== 410 && typeof page.waitForSelector === 'function') {
+        await Promise.resolve(
+          page.waitForSelector('#__NEXT_DATA__', {
+            state: 'attached',
+            timeout: Math.min(run.timeoutMs, 15_000),
+          }),
+        ).catch(() => undefined);
+        status = latestMainFrameStatus ?? response?.status() ?? 200;
+        json = (await page.evaluate(NEXT_DATA_SCRIPT)) as string | null;
+        nd = parseNextDataJson(json);
+      }
+
+      const html = nd ? '' : ((await page.content().catch(() => '')) as string);
+      return this.classifyPage(status, nd, html, 'browser');
+    } finally {
+      if (listening && typeof page.off === 'function') {
+        page.off('response', onResponse as any);
+      }
+    }
   }
 
   /**

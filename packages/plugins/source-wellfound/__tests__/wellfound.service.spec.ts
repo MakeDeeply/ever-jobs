@@ -498,6 +498,53 @@ describe('WellfoundService (Spec 1708)', () => {
         expect(fake.close).toHaveBeenCalled();
       });
 
+      it('waits for __NEXT_DATA__ when an initial HTTP 403 browser challenge resolves', async () => {
+        const payload = landingPayload({ startups: [{ id: '1', listings: ['a'] }] });
+        let resolved = false;
+        const mainFrame = { id: 'main' };
+        const listeners: Array<(res: any) => void> = [];
+        const context = { close: jest.fn().mockResolvedValue(undefined) };
+        const waitForSelector = jest.fn(async () => {
+          resolved = true;
+          for (const cb of listeners) {
+            cb({
+              request: () => ({ isNavigationRequest: () => true }),
+              frame: () => mainFrame,
+              status: () => 200,
+            });
+          }
+        });
+        const fake = {
+          mainFrame: () => mainFrame,
+          on: jest.fn((event: string, cb: (res: any) => void) => {
+            if (event === 'response') listeners.push(cb);
+          }),
+          off: jest.fn((event: string, cb: (res: any) => void) => {
+            if (event === 'response') {
+              const idx = listeners.indexOf(cb);
+              if (idx >= 0) listeners.splice(idx, 1);
+            }
+          }),
+          goto: jest.fn(async () => ({ status: () => 403 })),
+          waitForSelector,
+          evaluate: jest.fn(async () => (resolved ? JSON.stringify(payload) : null)),
+          content: jest.fn(async () => (resolved ? '' : readFixture('interstitial.synthetic.html'))),
+          close: jest.fn().mockResolvedValue(undefined),
+          context: () => context,
+        };
+        mockGetPage.mockReset();
+        mockGetPage.mockResolvedValue(fake);
+
+        const res = await service.scrape(input({ searchTerm: 'software engineer' }));
+        expect(waitForSelector).toHaveBeenCalledWith(
+          '#__NEXT_DATA__',
+          expect.objectContaining({ state: 'attached' }),
+        );
+        expect(fake.off).toHaveBeenCalledTimes(1);
+        expect(ids(res.jobs)).toEqual(['a']);
+        expect(res.diagnostics).toBeUndefined();
+      });
+
       it('a missing browser is browser_unavailable', async () => {
         mockGetPage.mockReset();
         mockGetPage.mockRejectedValue(new Error("browserType.launch: Executable doesn't exist at /ms-playwright/chromium"));

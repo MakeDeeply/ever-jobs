@@ -5,13 +5,14 @@
 
 ---
 
-## 2026-12-26 — `source-company-xgsenergy`: wait for browser challenge resolution on HTTP 403 fallback
+## 2026-12-26 — `source-company-xgsenergy`, `source-company-rdw`, `source-wellfound`: wait for browser challenge resolution after `BrowserPool.navigate()`
 
 **Change:**
-- Updated `XgsEnergyService.fetchHtmlWithBrowser()` to wait for `div.elementor-accordion-item` (up to 15 s) before rejecting an initial HTTP `>= 400` response from `BrowserPool.navigate()`, tracking main-frame navigation responses so a resolved challenge returns the rendered listings (or `empty` if the post-challenge 200 page has no openings) while an unresolved 4xx/5xx still surfaces as an error.
-- Restricted `page.route` off-domain navigation blocking to main-frame requests (`req.frame() === page.mainFrame()`) so off-domain challenge iframes can load, enabled `headful: true` on `BrowserPool.getPage()`, and guarded context teardown so shared persistent contexts (`context.browser() === null`) remain open.
+- **`source-company-xgsenergy`:** Updated `XgsEnergyService.fetchHtmlWithBrowser()` to wait for `div.elementor-accordion-item` (up to 15 s) before rejecting an initial HTTP `>= 400` response from `BrowserPool.navigate()`, tracking main-frame navigation responses so a resolved challenge returns the rendered listings (or `empty` if the post-challenge 200 page has no openings) while an unresolved 4xx/5xx still surfaces as an error. Restricted `page.route` off-domain navigation blocking to main-frame requests (`req.frame() === page.mainFrame()`) so off-domain challenge iframes can load, enabled `headful: true` on `BrowserPool.getPage()`, and guarded context teardown so shared persistent contexts (`context.browser() === null`) remain open.
+- **`source-company-rdw`:** Updated `RdwService.fetchHtml()` to track main-frame navigation responses and wait up to 15 s for real search/detail DOM content (`.job-search-results-card-col`, `[aria-label="Jobs search results"]`, or `script[type="application/ld+json"]`) when `BrowserPool.navigate()` initially returns an AWS WAF or access challenge, before throwing `RdwChallengeError`.
+- **`source-wellfound`:** Updated `WellfoundService.fetchWithBrowser()` (`WELLFOUND_FETCH_MODE=browser`) to track main-frame navigation responses and wait up to 15 s for `#__NEXT_DATA__` (`state: 'attached'`) when an initial non-404/410 response lacks `__NEXT_DATA__` before classifying the page as blocked.
 
-**Files:** `packages/plugins/source-company-xgsenergy/src/xgsenergy.service.ts`, `packages/plugins/source-company-xgsenergy/__tests__/xgsenergy.service.spec.ts`, `docs/log.md`.
+**Files:** `packages/plugins/source-company-xgsenergy/src/xgsenergy.service.ts`, `packages/plugins/source-company-xgsenergy/__tests__/xgsenergy.service.spec.ts`, `packages/plugins/source-company-rdw/src/rdw.service.ts`, `packages/plugins/source-company-rdw/__tests__/rdw.hardening.spec.ts`, `packages/plugins/source-wellfound/src/wellfound.service.ts`, `packages/plugins/source-wellfound/__tests__/wellfound.service.spec.ts`, `docs/log.md`.
 
 ## 2026-12-25 — Spec 5177: `descriptionDepth: 'board'` rollout, validation & store description overwrite protection
 
