@@ -1994,6 +1994,7 @@
       "@ever-jobs/source-company-squarepoint": ["packages/plugins/source-company-squarepoint/src/index.ts"],
       "@ever-jobs/source-company-virtu": ["packages/plugins/source-company-virtu/src/index.ts"],
       "@ever-jobs/source-company-gravitonresearchcapital": ["packages/plugins/source-company-gravitonresearchcapital/src/index.ts"],
+      "@ever-jobs/source-company-naviermaritime": ["packages/plugins/source-company-naviermaritime/src/index.ts"],
       "@ever-jobs/source-tesla": ["packages/plugins/source-tesla/src/index.ts"],
       "@ever-jobs/source-tesla-playwright": ["packages/plugins/source-tesla-playwright/src/index.ts"]
     }

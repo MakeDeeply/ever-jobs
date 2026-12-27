@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-12-26 — Spec 5179: `source-company-naviermaritime` company plugin
+
+**Change:**
+- Added `packages/plugins/source-company-naviermaritime/` (`Site.NAVIERMARITIME = 'naviermaritime'`, `companyDomains: ['naviermaritime.com', 'navierboat.com']`) to scrape Navier's static Webflow careers page (`https://www.naviermaritime.com/careers`, which `navierboat.com/careers` 301-redirects to).
+- Parses `div.career-role` blocks via Cheerio (`p.career-role-title` split on `·` into `title`, `department`, and `location`; `p.career-role-lede` as `description`; `a.career-role-btn[href]` resolved and host-pinned as `jobUrl`/`applyUrl`), handles `"or"` multi-location strings and `, with travel` suffixes, pins `companyUrl` and HTTP redirects to `['naviermaritime.com', 'navierboat.com']`, and wires all four registration files.
+- Added 12 offline unit tests (`naviermaritime.service.spec.ts`) and verified live against both `naviermaritime.com/careers` and `navierboat.com/careers` (5 roles).
+
+**Files:** `.specify/specs/5179-source-company-naviermaritime/{spec,plan,tasks}.md`, `packages/plugins/source-company-naviermaritime/*`, `packages/models/src/enums/site.enum.ts`, `packages/plugins/index.ts`, `tsconfig.base.json`, `jest.config.js`, `docs/index.md`, `docs/log.md`.
+
 ## 2026-12-26 — Spec 5178: `descriptionDepth: 'board'` rollout across remaining 26 detail-fetching ATS plugins
 
 **Change:**

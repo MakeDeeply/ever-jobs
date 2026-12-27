@@ -1968,6 +1968,7 @@ import { JaneStreetModule } from './source-company-janestreet';
 import { SquarepointModule } from './source-company-squarepoint';
 import { VirtuModule } from './source-company-virtu';
 import { GravitonResearchCapitalModule } from './source-company-gravitonresearchcapital';
+import { NavierMaritimeModule } from './source-company-naviermaritime';
 export const ALL_SOURCE_MODULES = [
   FourDayWeekModule,
   AcademiccareersModule,
@@ -3929,4 +3930,5 @@ export const ALL_SOURCE_MODULES = [
   SquarepointModule,
   VirtuModule,
   GravitonResearchCapitalModule,
+  NavierMaritimeModule,
 ];

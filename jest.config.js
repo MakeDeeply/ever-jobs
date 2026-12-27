@@ -2031,6 +2031,7 @@ module.exports = {
     '^@ever-jobs/source-company-squarepoint$': '<rootDir>/packages/plugins/source-company-squarepoint/src/index.ts',
     '^@ever-jobs/source-company-virtu$': '<rootDir>/packages/plugins/source-company-virtu/src/index.ts',
     '^@ever-jobs/source-company-gravitonresearchcapital$': '<rootDir>/packages/plugins/source-company-gravitonresearchcapital/src/index.ts',
+    '^@ever-jobs/source-company-naviermaritime$': '<rootDir>/packages/plugins/source-company-naviermaritime/src/index.ts',
     '^@ever-jobs/source-tesla$': '<rootDir>/packages/plugins/source-tesla/src/index.ts',
     '^@ever-jobs/source-tesla-playwright$': '<rootDir>/packages/plugins/source-tesla-playwright/src/index.ts',
   },
