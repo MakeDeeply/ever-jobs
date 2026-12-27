@@ -186,6 +186,18 @@ describe('CascadeSpaceService', () => {
     expect(response.jobs).toHaveLength(0);
   });
 
+  it('resolves the cascadespace.com alias homepage to the canonical careers URL (Spec 5180)', async () => {
+    mockBothFixtures();
+
+    const response = await service.scrape(
+      new ScraperInputDto({ companyUrl: 'https://cascadespace.com/', resultsWanted: 999 }),
+    );
+
+    expect(getMock).toHaveBeenCalledWith('https://cascade.space/careers/');
+    expect(response.jobs).toHaveLength(1);
+    expect(response.diagnostics).toBeUndefined();
+  });
+
   it('rejects an off-domain companyUrl with bad_input without making HTTP requests (Spec 5180)', async () => {
     const response = await service.scrape(
       new ScraperInputDto({ companyUrl: 'https://evil.example/careers?token=secret', resultsWanted: 999 }),
