@@ -174,7 +174,7 @@ describe('GengalacticService', () => {
   });
 
   it('uses the provided companyUrl for the initial request and resolves detail links against it', async () => {
-    const customUrl = 'https://example.com/careers.html';
+    const customUrl = 'https://gengalactic.com/open-roles.html';
     getMock.mockImplementation((url: string) => {
       if (url === customUrl) {
         return Promise.resolve({ data: careersFixture });
@@ -191,7 +191,7 @@ describe('GengalacticService', () => {
 
     expect(getMock).toHaveBeenCalledWith(customUrl);
     expect(response.jobs[0].companyUrl).toBe(customUrl);
-    expect(response.jobs[0].jobUrl).toBe('https://example.com/careers/electric-propulsion-test-engineer');
+    expect(response.jobs[0].jobUrl).toBe('https://gengalactic.com/careers/electric-propulsion-test-engineer');
   });
 
   it('returns an empty list when the careers page has no open roles', async () => {
@@ -202,5 +202,17 @@ describe('GengalacticService', () => {
     const response = await service.scrape(new ScraperInputDto());
 
     expect(response.jobs).toHaveLength(0);
+  });
+
+  it('rejects an off-domain companyUrl with bad_input without making HTTP requests (Spec 5180)', async () => {
+    const response = await service.scrape(
+      new ScraperInputDto({ companyUrl: 'https://evil.example/careers?token=secret', resultsWanted: 999 }),
+    );
+
+    expect(getMock).not.toHaveBeenCalled();
+    expect(response.jobs).toEqual([]);
+    expect(response.diagnostics?.reason).toBe('bad_input');
+    expect(response.diagnostics?.detail).toContain('evil.example/careers');
+    expect(response.diagnostics?.detail).not.toContain('secret');
   });
 });

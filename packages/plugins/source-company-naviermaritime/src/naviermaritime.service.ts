@@ -11,10 +11,11 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   createHttpClient,
-  describeUrlForLog,
   parseLocationText,
   pinUrlToHosts,
+  resolveCareersUrl,
 } from '@ever-jobs/common';
 import * as cheerio from 'cheerio';
 import type { AnyNode } from 'domhandler';
@@ -44,8 +45,26 @@ export class NavierMaritimeService implements IScraper {
   private readonly logger = new Logger(NavierMaritimeService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, NAVIERMARITIME_CAREERS_URL, NAVIERMARITIME_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Navier: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Navier: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const roles = await this.fetchJobs(input);
+      const roles = await this.fetchJobs(input, careersUrl);
       if (roles.length === 0) {
         return new JobResponseDto(
           [],
@@ -63,7 +82,7 @@ export class NavierMaritimeService implements IScraper {
   }
 
   private async fetchJobs(
-    input: ScraperInputDto,
+    input: ScraperInputDto, careersUrl: string
   ): Promise<Array<{ job: JobPostDto; rawLocation: string }>> {
     const timeoutSeconds = input.requestTimeout ?? NAVIERMARITIME_DEFAULT_TIMEOUT_SECONDS;
     const client = createHttpClient({
@@ -73,26 +92,11 @@ export class NavierMaritimeService implements IScraper {
       allowedRedirectHosts: NAVIERMARITIME_ALLOWED_HOSTS,
     });
 
-    const careersUrl = this.careersUrl(input);
     const res = await client.get<string>(careersUrl);
     const html = String(res.data ?? '');
     return this.parseRoles(cheerio.load(html), careersUrl);
   }
 
-  private careersUrl(input: ScraperInputDto): string {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return NAVIERMARITIME_CAREERS_URL;
-    const pinned = pinUrlToHosts(requested, NAVIERMARITIME_ALLOWED_HOSTS, {
-      upgradeHttp: true,
-    });
-    if (!pinned) {
-      this.logger.debug(
-        `Navier: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${NAVIERMARITIME_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return NAVIERMARITIME_CAREERS_URL;
-    }
-    return pinned;
-  }
 
   private parseRoles(
     $: cheerio.CheerioAPI,

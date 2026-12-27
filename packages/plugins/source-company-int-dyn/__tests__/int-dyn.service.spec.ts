@@ -70,7 +70,7 @@ describe('IntDynService', () => {
     await service.scrape(
       new ScraperInputDto({ companyUrl: 'https://www.int-dyn.com/#Careers' }),
     );
-    expect(getMock).toHaveBeenCalledWith('https://www.int-dyn.com/');
+    expect(getMock).toHaveBeenCalledWith('https://www.int-dyn.com');
   });
 
   it('leaves unpublished fields unset', async () => {
@@ -117,7 +117,7 @@ describe('IntDynService', () => {
       respondWith(careersHtml);
       await service.scrape(new ScraperInputDto({ companyUrl: 'http://int-dyn.com/#Careers' }));
       expect(getMock).toHaveBeenCalledTimes(1);
-      expect(getMock).toHaveBeenCalledWith('https://int-dyn.com/');
+      expect(getMock).toHaveBeenCalledWith('https://www.int-dyn.com');
     });
 
     it('fetches the site root when no companyUrl is given', async () => {
@@ -137,24 +137,26 @@ describe('IntDynService', () => {
       ['IPv6 ULA', 'http://[fd00::1]/careers/'],
       ['cluster DNS', 'http://argocd-server.argocd.svc.cluster.local/'],
       ['non-http scheme', 'file:///etc/passwd'],
-    ])('ignores a %s companyUrl and fetches the site root', async (_label, companyUrl) => {
-      respondWith(careersHtml);
-      const res = await service.scrape(new ScraperInputDto({ companyUrl }));
-      expect(getMock).toHaveBeenCalledTimes(1);
-      expect(getMock).toHaveBeenCalledWith('https://www.int-dyn.com');
-      expect(res.jobs).toHaveLength(2);
+    ])('rejects a %s companyUrl with bad_input without fetching', async (_label, companyUrl) => {
+      const res = await service.scrape(new ScraperInputDto({ companyUrl, resultsWanted: 9999 }));
+      expect(getMock).not.toHaveBeenCalled();
+      expect(res.jobs).toEqual([]);
+      expect(res.diagnostics?.reason).toBe('bad_input');
     });
 
-    it('logs only the host of a refused companyUrl, never its credentials or query', () => {
-      const debug = jest
-        .spyOn((service as unknown as { logger: { debug: (m: string) => void } }).logger, 'debug')
+    it('logs only the host and path of a refused companyUrl, never its credentials or query', async () => {
+      const warn = jest
+        .spyOn((service as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn')
         .mockImplementation(() => undefined);
-      (service as unknown as { pageUrl(input: ScraperInputDto): string }).pageUrl(
+      const res = await service.scrape(
         new ScraperInputDto({ companyUrl: 'https://user:s3cret@evil.example/x?token=t0k' }),
       );
-      const logged = debug.mock.calls.map((call) => String(call[0])).join('\n');
-      expect(logged).toContain('evil.example');
+      const logged = warn.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(res.diagnostics?.reason).toBe('bad_input');
+      expect(logged).toContain('evil.example/x');
       expect(logged).not.toMatch(/s3cret|t0k|user:/);
+      expect(res.diagnostics?.detail).not.toMatch(/s3cret|t0k|user:/);
+      warn.mockRestore();
     });
 
     it('pins every redirect hop to the plugin allowlist', async () => {

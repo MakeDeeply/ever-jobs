@@ -125,9 +125,25 @@ describe('NavierMaritimeService', () => {
     expect(gov?.locations?.[1].state).toBe('CA');
   });
 
-  it('allows companyUrl overrides on navierboat.com and upgrades http to https', async () => {
-    await service.scrape(new ScraperInputDto({ companyUrl: 'http://navierboat.com/careers' }));
-    expect(mockGet).toHaveBeenCalledWith('https://navierboat.com/careers');
+  it('allows companyUrl overrides on navierboat.com, upgrades http to https, and warns on non-canonical host/path', async () => {
+    const res = await service.scrape(
+      new ScraperInputDto({ companyUrl: 'http://navierboat.com/careers?ref=old' }),
+    );
+    expect(mockGet).toHaveBeenCalledWith('https://navierboat.com/careers?ref=old');
+    expect(res.jobs.length).toBeGreaterThan(0);
+    expect(res.diagnostics?.reason).toBe('ok');
+    expect(res.diagnostics?.detail).toContain('navierboat.com/careers');
+    expect(res.diagnostics?.detail).toContain(NAVIERMARITIME_CAREERS_URL);
+    expect(res.diagnostics?.detail).not.toContain('ref=old');
+  });
+
+  it('resolves bare domain and homepage URLs on legacy navierboat.com to the canonical careers URL without warning', async () => {
+    for (const companyUrl of ['navierboat.com', 'https://navierboat.com/', 'https://naviermaritime.com/']) {
+      mockGet.mockClear();
+      const res = await service.scrape(new ScraperInputDto({ companyUrl }));
+      expect(mockGet).toHaveBeenCalledWith(NAVIERMARITIME_CAREERS_URL);
+      expect(res.diagnostics).toBeUndefined();
+    }
   });
 
   it.each([
@@ -135,9 +151,11 @@ describe('NavierMaritimeService', () => {
     'https://naviermaritime.com.evil.example/careers',
     'http://169.254.169.254/latest/meta-data/',
     'not a url',
-  ])('ignores off-domain or invalid companyUrl (%s) and falls back to default', async (badUrl) => {
-    await service.scrape(new ScraperInputDto({ companyUrl: badUrl }));
-    expect(mockGet).toHaveBeenCalledWith(NAVIERMARITIME_CAREERS_URL);
+  ])('rejects off-domain or invalid companyUrl (%s) with bad_input', async (badUrl) => {
+    const res = await service.scrape(new ScraperInputDto({ companyUrl: badUrl }));
+    expect(mockGet).not.toHaveBeenCalled();
+    expect(res.jobs).toEqual([]);
+    expect(res.diagnostics?.reason).toBe('bad_input');
   });
 
   it('falls back to careersUrl when an apply link points off-domain and deduplicates identical titles', async () => {

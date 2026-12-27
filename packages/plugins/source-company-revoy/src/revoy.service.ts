@@ -10,11 +10,13 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   createHttpClient,
   describeUrlForLog,
   extractJobType,
   parseLocationText,
   pinUrlToHosts,
+  resolveCareersUrl,
 } from '@ever-jobs/common';
 import * as cheerio from 'cheerio';
 import {
@@ -54,8 +56,26 @@ export class RevoyService implements IScraper {
   private readonly logger = new Logger(RevoyService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, REVOY_CAREERS_URL, REVOY_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Revoy: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Revoy: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       if (jobs.length === 0) {
         return new JobResponseDto(
           [],
@@ -72,7 +92,7 @@ export class RevoyService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const clientOptions = {
       proxies: input.proxies,
       caCert: input.caCert,
@@ -83,7 +103,6 @@ export class RevoyService implements IScraper {
     const pageClient = createHttpClient({ ...clientOptions, allowedRedirectHosts: REVOY_ALLOWED_HOSTS });
     const docClient = createHttpClient({ ...clientOptions, allowedRedirectHosts: REVOY_DOC_ALLOWED_HOSTS });
 
-    const careersUrl = this.careersUrl(input);
     const indexRes = await pageClient.get<string>(careersUrl);
     const refs = this.parseIndex(cheerio.load(String(indexRes.data ?? '')), careersUrl);
     if (refs.length === 0) return [];
@@ -100,28 +119,6 @@ export class RevoyService implements IScraper {
     return jobs;
   }
 
-  /**
-   * The careers index to fetch: the caller's `companyUrl` when it is on
-   * revoy.com (or a subdomain), otherwise this plugin's page.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-soundryx` does. Here it
-   * also decides which Google Docs get fetched and parsed: an unpinned index
-   * let a caller point the plugin at a page of links to docs they wrote.
-   * An off-domain, internal or malformed `companyUrl` is ignored, not fatal.
-   * `http:` is upgraded.
-   */
-  private careersUrl(input: ScraperInputDto): string {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return REVOY_CAREERS_URL;
-    const pinned = pinUrlToHosts(requested, REVOY_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `Revoy: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${REVOY_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return REVOY_CAREERS_URL;
-    }
-    return pinned;
-  }
 
   /**
    * `.text-label-medium` rows: `<a class="link-12" href="…/document/d/{id}/…">{title}</a> — {place}`.

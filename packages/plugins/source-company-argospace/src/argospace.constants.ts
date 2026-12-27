@@ -18,3 +18,5 @@ export function argospaceLocationHeuristicsEnabled(env: NodeJS.ProcessEnv = proc
   const v = (env[ARGOSPACE_LOCATION_HEURISTICS_ENV] ?? '').trim().toLowerCase();
   return !(v === 'false' || v === '0' || v === 'off' || v === 'no');
 }
+
+export const ARGOSPACE_ALLOWED_HOSTS: readonly string[] = ['argospace.com'];

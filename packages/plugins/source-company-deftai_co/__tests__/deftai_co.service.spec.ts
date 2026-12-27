@@ -138,7 +138,7 @@ describe('DeftaiCoService', () => {
   });
 
   it('uses the provided companyUrl for the initial request', async () => {
-    const customUrl = 'https://example.com/careers';
+    const customUrl = 'https://www.deftai.co/open-roles';
     getMock.mockResolvedValueOnce({ data: fixture });
 
     const response = await service.scrape(
@@ -146,7 +146,7 @@ describe('DeftaiCoService', () => {
     );
 
     expect(getMock).toHaveBeenCalledWith(customUrl);
-    expect(response.jobs[0].companyUrl).toBe(customUrl);
+    expect(response.jobs[0].companyUrl).toBe('https://www.deftai.co');
   });
 
   it('returns an empty list when the careers page has no open roles', async () => {
@@ -155,5 +155,17 @@ describe('DeftaiCoService', () => {
     const response = await service.scrape(new ScraperInputDto());
 
     expect(response.jobs).toHaveLength(0);
+  });
+
+  it('rejects an off-domain companyUrl with bad_input without making HTTP requests (Spec 5180)', async () => {
+    const response = await service.scrape(
+      new ScraperInputDto({ companyUrl: 'https://evil.example/careers?token=secret', resultsWanted: 999 }),
+    );
+
+    expect(getMock).not.toHaveBeenCalled();
+    expect(response.jobs).toEqual([]);
+    expect(response.diagnostics?.reason).toBe('bad_input');
+    expect(response.diagnostics?.detail).toContain('evil.example/careers');
+    expect(response.diagnostics?.detail).not.toContain('secret');
   });
 });

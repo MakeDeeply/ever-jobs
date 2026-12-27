@@ -14,9 +14,10 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   createHttpClient,
   markdownConverter,
-  pinUrlToHosts,
+  resolveCareersUrl,
 } from '@ever-jobs/common';
 import {
   CHANGROBOTICS_AI_ALLOWED_HOSTS,
@@ -41,8 +42,26 @@ export class ChangroboticsAiService implements IScraper {
   private readonly logger = new Logger(ChangroboticsAiService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, CHANGROBOTICS_AI_CAREERS_URL, CHANGROBOTICS_AI_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Chang Robotics: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Chang Robotics: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`Chang Robotics: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
@@ -55,22 +74,13 @@ export class ChangroboticsAiService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
-    const startUrl = this.careersUrl(input);
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
+    const startUrl = careersUrl;
     const listHtml = await this.fetchHtml(startUrl, input);
     const cards = this.parseListPage(listHtml, startUrl);
     return cards.map((card) => this.toJobPost(card, startUrl));
   }
 
-  private careersUrl(input: ScraperInputDto): string {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return CHANGROBOTICS_AI_CAREERS_URL;
-    return (
-      pinUrlToHosts(requested, CHANGROBOTICS_AI_ALLOWED_HOSTS, {
-        upgradeHttp: true,
-      }) ?? CHANGROBOTICS_AI_CAREERS_URL
-    );
-  }
 
   protected async fetchHtml(
     url: string,

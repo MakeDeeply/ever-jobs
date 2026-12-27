@@ -39,6 +39,8 @@
  * guard alone.
  */
 
+import { JobResponseDto, ScrapeDiagnostics } from '@ever-jobs/models';
+
 /** Longest URL `pinUrlToHosts` will consider; longer input is refused. */
 export const PIN_URL_MAX_LENGTH = 4096;
 
@@ -93,6 +95,132 @@ export function describeUrlForLog(raw: string | undefined | null): string {
   } catch {
     return '<unparseable>';
   }
+}
+
+/**
+ * Redacted, loggable form of a URL showing only `host` + `pathname` (e.g.
+ * `mundane.co/jobs` for `https://user:pass@mundane.co/jobs?token=abc#frag`),
+ * or `<unparseable>`. Userinfo, query strings and fragments are never included.
+ */
+export function describeUrlHostPathForLog(raw: string | undefined | null): string {
+  if (typeof raw !== 'string') return '<unparseable>';
+  const trimmed = raw.trim().slice(0, PIN_URL_MAX_LENGTH);
+  if (!trimmed) return '<unparseable>';
+  let candidate = trimmed;
+  if (candidate.startsWith('//')) {
+    candidate = `https:${candidate}`;
+  } else if (!SCHEME_WITH_AUTHORITY_RE.test(candidate)) {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(candidate) && !/^https?:/i.test(candidate)) {
+      return '<unparseable>';
+    }
+    candidate = `https://${candidate}`;
+  }
+  try {
+    const url = new URL(candidate);
+    if (!url.host) return '<unparseable>';
+    const path = url.pathname && url.pathname !== '/' ? url.pathname : '';
+    return `${url.host}${path}`.slice(0, 200);
+  } catch {
+    return '<unparseable>';
+  }
+}
+
+/** Discriminated result of {@link resolveCareersUrl} (Spec 5180). */
+export type CareersUrlResolution =
+  | { ok: true; url: string; warning?: string }
+  | { ok: false; diagnostics: ScrapeDiagnostics };
+
+function normalizeHostForCompare(host: string): string {
+  return host.toLowerCase().replace(/^www\./, '');
+}
+
+function normalizePathForCompare(pathname: string): string {
+  const stripped = pathname.replace(/\/+$/, '');
+  return stripped || '/';
+}
+
+/**
+ * Validate and resolve an optional caller-supplied `companyUrl` against a
+ * company plugin's canonical careers URL and allowed hosts (Spec 5180).
+ *
+ * Built on {@link pinUrlToHosts} (replaces Spec 1689's silent off-domain
+ * fallback with explicit `bad_input` diagnostics):
+ * - Omitted / empty: returns `canonicalUrl`.
+ * - Invalid, non-http(s), credential-bearing, private/internal, or off-domain:
+ *   returns `{ ok: false, diagnostics }` with `reason: 'bad_input'`.
+ * - Valid host with bare domain or root `/` (no query): returns `canonicalUrl`.
+ * - Valid host with non-root path or query: compares against `canonicalUrl`
+ *   ignoring `http:`→`https:`, leading `www.`, trailing `/`, and `#fragment`.
+ *   Matching URLs return `canonicalUrl`; non-matching URLs (including non-root
+ *   URLs with a query string) are fetched as passed with a warning naming both
+ *   the redacted passed `host/path` and `canonicalUrl`.
+ */
+export function resolveCareersUrl(
+  requested: string | undefined | null,
+  canonicalUrl: string,
+  allowedHosts: readonly string[],
+  opts: PinUrlOptions = {},
+): CareersUrlResolution {
+  const trimmed = typeof requested === 'string' ? requested.trim() : '';
+  if (!trimmed) {
+    return { ok: true, url: canonicalUrl };
+  }
+
+  const pinned = pinUrlToHosts(trimmed, allowedHosts, { upgradeHttp: true, ...opts });
+  if (!pinned) {
+    const passed = describeUrlHostPathForLog(trimmed);
+    const detail = `invalid companyUrl "${passed}" — expected host in [${allowedHosts.join(', ')}] (canonical: ${canonicalUrl})`;
+    return { ok: false, diagnostics: new ScrapeDiagnostics('bad_input', detail) };
+  }
+
+  const pinnedUrl = new URL(pinned);
+  const canonical = new URL(canonicalUrl);
+
+  // Bare domain or root homepage without query resolves to the canonical careers URL.
+  if (pinnedUrl.pathname === '/' && !pinnedUrl.search) {
+    return { ok: true, url: canonicalUrl };
+  }
+
+  const sameHost =
+    normalizeHostForCompare(pinnedUrl.hostname) === normalizeHostForCompare(canonical.hostname);
+  const samePath =
+    normalizePathForCompare(pinnedUrl.pathname) === normalizePathForCompare(canonical.pathname);
+  const sameSearch = pinnedUrl.search === canonical.search;
+
+  if (sameHost && samePath && sameSearch) {
+    return { ok: true, url: canonicalUrl };
+  }
+
+  const passed = describeUrlHostPathForLog(pinned);
+  const warning = `non-canonical companyUrl "${passed}" (canonical: ${canonicalUrl})`;
+  return { ok: true, url: pinned, warning };
+}
+
+/**
+ * Attach a non-canonical `companyUrl` warning to a {@link JobResponseDto}
+ * without losing any existing diagnostics (Spec 5180).
+ *
+ * - No warning → returns `response` unchanged.
+ * - Existing diagnostics → preserves `reason` and appends `warning` to `detail`.
+ * - No diagnostics & jobs > 0 → attaches `ScrapeDiagnostics('ok', warning)`.
+ * - No diagnostics & jobs === 0 → attaches `ScrapeDiagnostics('empty', warning)`.
+ */
+export function applyCareersUrlWarning(
+  response: JobResponseDto,
+  warning?: string,
+): JobResponseDto {
+  if (!warning) return response;
+  if (response.diagnostics) {
+    const detail = response.diagnostics.detail
+      ? `${response.diagnostics.detail}; ${warning}`
+      : warning;
+    return new JobResponseDto(
+      response.jobs,
+      new ScrapeDiagnostics(response.diagnostics.reason, detail),
+    );
+  }
+  const reason = response.jobs.length > 0 ? 'ok' : 'empty';
+  return new JobResponseDto(response.jobs, new ScrapeDiagnostics(reason, warning));
 }
 
 /** Characters that never belong in a bare hostname. */

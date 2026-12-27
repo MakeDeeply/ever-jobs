@@ -12,8 +12,15 @@ import {
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient, HttpClient, toDateOnly } from '@ever-jobs/common';
 import {
+  applyCareersUrlWarning,
+  createHttpClient,
+  HttpClient,
+  resolveCareersUrl,
+  toDateOnly,
+} from '@ever-jobs/common';
+import {
+  HLABORATORIES_ALLOWED_HOSTS,
   HLABORATORIES_CAREERS_URL,
   HLABORATORIES_COMPANY_NAME,
   HLABORATORIES_DEFAULT_RESULTS,
@@ -50,8 +57,26 @@ export class HlaboratoriesService implements IScraper {
   private readonly logger = new Logger(HlaboratoriesService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, HLABORATORIES_CAREERS_URL, HLABORATORIES_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`H Laboratories: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`H Laboratories: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`HLabs: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
@@ -64,17 +89,18 @@ export class HlaboratoriesService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
       requestTimeout: input.requestTimeout ?? HLABORATORIES_DEFAULT_TIMEOUT_SECONDS,
+      allowedRedirectHosts: HLABORATORIES_ALLOWED_HOSTS,
     });
 
-    const companyUrl = input.companyUrl || HLABORATORIES_ORIGIN;
-    const origin = this.resolveOrigin(companyUrl);
+    const origin = new URL(careersUrl).origin;
+    const companyUrl = origin;
     const apiUrl = `${origin.replace(/\/$/, '')}${HLABORATORIES_ROLES_PATH}`;
-    const careersUrl = `${origin.replace(/\/$/, '')}/jobs`;
+    const jobsPageUrl = `${origin.replace(/\/$/, '')}/jobs`;
 
     const response = await client.get<HlaboratoriesRole[]>(apiUrl);
     const roles = Array.isArray(response.data) ? response.data : [];
@@ -103,9 +129,9 @@ export class HlaboratoriesService implements IScraper {
         title: this.normalize(role.title),
         companyName: HLABORATORIES_COMPANY_NAME,
         companyUrl,
-        jobUrl: careersUrl,
-        jobUrlDirect: careersUrl,
-        applyUrl: careersUrl,
+        jobUrl: jobsPageUrl,
+        jobUrlDirect: jobsPageUrl,
+        applyUrl: jobsPageUrl,
         description: this.buildDescription(role.description, role.requirements),
         location,
         isRemote,

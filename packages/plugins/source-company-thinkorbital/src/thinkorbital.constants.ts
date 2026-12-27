@@ -18,3 +18,5 @@ export function thinkorbitalLocationHeuristicsEnabled(env: NodeJS.ProcessEnv = p
   const v = (env[THINKORBITAL_LOCATION_HEURISTICS_ENV] ?? '').trim().toLowerCase();
   return !(v === 'false' || v === '0' || v === 'off' || v === 'no');
 }
+
+export const THINKORBITAL_ALLOWED_HOSTS: readonly string[] = ['thinkorbital.com'];

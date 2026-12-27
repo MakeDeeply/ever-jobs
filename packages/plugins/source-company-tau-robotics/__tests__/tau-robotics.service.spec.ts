@@ -114,7 +114,7 @@ describe('TauRoboticsService', () => {
       await service.scrape(
         new ScraperInputDto({ companyUrl: 'https://tau-robotics.com/careers#open' }),
       );
-      expect(getMock).toHaveBeenCalledWith('https://tau-robotics.com/careers#open');
+      expect(getMock).toHaveBeenCalledWith('https://www.tau-robotics.com/careers');
     });
 
     it.each([
@@ -123,15 +123,11 @@ describe('TauRoboticsService', () => {
       ['internal IP', 'http://10.1.2.3:9000/'],
       ['metadata', 'http://169.254.169.254/latest/meta-data/'],
       ['cluster service', 'http://argocd-server.argocd.svc/'],
-    ])('ignores a %s companyUrl and fetches the default board', async (_label, companyUrl) => {
-      respondWith(careersHtml, applyJs);
-      const res = await service.scrape(new ScraperInputDto({ companyUrl }));
-      const urls = getMock.mock.calls.map((call) => call[0] as string);
-      expect(urls).toEqual([
-        'https://www.tau-robotics.com/careers',
-        'https://www.tau-robotics.com/apply.js',
-      ]);
-      expect(res.jobs).toHaveLength(8);
+    ])('rejects a %s companyUrl with bad_input without fetching', async (_label, companyUrl) => {
+      const res = await service.scrape(new ScraperInputDto({ companyUrl, resultsWanted: 9999 }));
+      expect(getMock).not.toHaveBeenCalled();
+      expect(res.jobs).toEqual([]);
+      expect(res.diagnostics?.reason).toBe('bad_input');
     });
   });
 
@@ -188,17 +184,20 @@ describe('TauRoboticsService', () => {
 describe('TauRoboticsService companyUrl hygiene (Spec 1689)', () => {
   afterEach(() => getMock.mockReset());
 
-  it('logs only the host of a refused companyUrl, never its credentials or query', () => {
+  it('logs only the host and path of a refused companyUrl, never its credentials or query', async () => {
     const svc = new TauRoboticsService();
-    const debug = jest
-      .spyOn((svc as unknown as { logger: { debug: (m: string) => void } }).logger, 'debug')
+    const warn = jest
+      .spyOn((svc as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn')
       .mockImplementation(() => undefined);
-    (svc as unknown as { careersUrl(input: ScraperInputDto): string }).careersUrl(
+    const res = await svc.scrape(
       new ScraperInputDto({ companyUrl: 'https://user:s3cret@evil.example/x?token=t0k' }),
     );
-    const logged = debug.mock.calls.map((call) => String(call[0])).join('\n');
-    expect(logged).toContain('evil.example');
+    const logged = warn.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(res.diagnostics?.reason).toBe('bad_input');
+    expect(logged).toContain('evil.example/x');
     expect(logged).not.toMatch(/s3cret|t0k|user:/);
+    expect(res.diagnostics?.detail).not.toMatch(/s3cret|t0k|user:/);
+    warn.mockRestore();
   });
 
   it('pins every redirect hop to the plugin allowlist', async () => {

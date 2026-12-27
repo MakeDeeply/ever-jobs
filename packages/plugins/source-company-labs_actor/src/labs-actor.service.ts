@@ -10,11 +10,11 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   createHttpClient,
-  describeUrlForLog,
   extractJobType,
   parseLocationText,
-  pinUrlToHosts,
+  resolveCareersUrl,
 } from '@ever-jobs/common';
 import {
   LABS_ACTOR_ALLOWED_HOSTS,
@@ -52,8 +52,26 @@ export class LabsActorService implements IScraper {
   private readonly logger = new Logger(LabsActorService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, LABS_ACTOR_CAREERS_URL, LABS_ACTOR_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Actor: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Actor: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const fetched = await this.fetchJobs(input);
+      const fetched = await this.fetchJobs(input, careersUrl);
       if (fetched.error) {
         return new JobResponseDto(
           [],
@@ -82,7 +100,7 @@ export class LabsActorService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<LabsActorFetchResult> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<LabsActorFetchResult> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -91,7 +109,6 @@ export class LabsActorService implements IScraper {
       allowedRedirectHosts: LABS_ACTOR_ALLOWED_HOSTS,
     });
 
-    const careersUrl = this.careersUrl(input);
     const shellRes = await client.get<string>(careersUrl);
     const mainPath = LABS_ACTOR_MAIN_JS_RE.exec(String(shellRes.data ?? ''))?.[1];
     if (!mainPath) {
@@ -152,27 +169,6 @@ export class LabsActorService implements IScraper {
     };
   }
 
-  /**
-   * The careers page to fetch: the caller's `companyUrl` when it is on
-   * labs.actor (or a subdomain), otherwise this plugin's board.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-rdw` does: a company plugin
-   * scrapes one company, so an off-domain, internal or malformed `companyUrl`
-   * is a mistake or an attempt to aim our HTTP client elsewhere. Neither
-   * deserves a failed scrape — ignore it and say so. `http:` is upgraded.
-   */
-  private careersUrl(input: ScraperInputDto): string {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return LABS_ACTOR_CAREERS_URL;
-    const pinned = pinUrlToHosts(requested, LABS_ACTOR_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `Actor: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${LABS_ACTOR_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return LABS_ACTOR_CAREERS_URL;
-    }
-    return pinned;
-  }
 
   /**
    * `/static/js/{id}.{hash}.chunk.js` URLs from the main bundle's webpack

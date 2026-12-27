@@ -4,3 +4,5 @@ export const THESPACEPORTCOMPANY_CAREERS_URL = `${THESPACEPORTCOMPANY_ORIGIN}/ca
 export const THESPACEPORTCOMPANY_APPLY_EMAIL = 'info@thespaceportcompany.com';
 export const THESPACEPORTCOMPANY_DEFAULT_RESULTS = 50;
 export const THESPACEPORTCOMPANY_DEFAULT_TIMEOUT_SECONDS = 30;
+
+export const THESPACEPORTCOMPANY_ALLOWED_HOSTS: readonly string[] = ['thespaceportcompany.com'];

@@ -156,7 +156,7 @@ describe('CascadeSpaceService', () => {
   });
 
   it('uses the provided companyUrl for the initial request and resolves detail links against it', async () => {
-    const customUrl = 'https://example.com/careers/';
+    const customUrl = 'https://cascade.space/open-roles/';
     getMock.mockImplementation((url: string) => {
       if (url === customUrl) {
         return Promise.resolve({ data: careersFixture });
@@ -173,7 +173,7 @@ describe('CascadeSpaceService', () => {
 
     expect(getMock).toHaveBeenCalledWith(customUrl);
     expect(response.jobs[0].companyUrl).toBe(customUrl);
-    expect(response.jobs[0].jobUrl).toBe('https://example.com/careers/mech-e/');
+    expect(response.jobs[0].jobUrl).toBe('https://cascade.space/careers/mech-e/');
   });
 
   it('returns an empty list when the careers page has no open roles', async () => {
@@ -184,5 +184,29 @@ describe('CascadeSpaceService', () => {
     const response = await service.scrape(new ScraperInputDto());
 
     expect(response.jobs).toHaveLength(0);
+  });
+
+  it('resolves the cascadespace.com alias homepage to the canonical careers URL (Spec 5180)', async () => {
+    mockBothFixtures();
+
+    const response = await service.scrape(
+      new ScraperInputDto({ companyUrl: 'https://cascadespace.com/', resultsWanted: 999 }),
+    );
+
+    expect(getMock).toHaveBeenCalledWith('https://cascade.space/careers/');
+    expect(response.jobs).toHaveLength(1);
+    expect(response.diagnostics).toBeUndefined();
+  });
+
+  it('rejects an off-domain companyUrl with bad_input without making HTTP requests (Spec 5180)', async () => {
+    const response = await service.scrape(
+      new ScraperInputDto({ companyUrl: 'https://evil.example/careers?token=secret', resultsWanted: 999 }),
+    );
+
+    expect(getMock).not.toHaveBeenCalled();
+    expect(response.jobs).toEqual([]);
+    expect(response.diagnostics?.reason).toBe('bad_input');
+    expect(response.diagnostics?.detail).toContain('evil.example/careers');
+    expect(response.diagnostics?.detail).not.toContain('secret');
   });
 });

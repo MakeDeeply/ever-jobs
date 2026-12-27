@@ -12,8 +12,9 @@ import {
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient } from '@ever-jobs/common';
+import { applyCareersUrlWarning, createHttpClient, resolveCareersUrl } from '@ever-jobs/common';
 import {
+  DEFTAI_CO_ALLOWED_HOSTS,
   DEFTAI_CO_CAREERS_URL,
   DEFTAI_CO_COMPANY_NAME,
   DEFTAI_CO_DEFAULT_RESULTS,
@@ -32,8 +33,26 @@ export class DeftaiCoService implements IScraper {
   private readonly logger = new Logger(DeftaiCoService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, DEFTAI_CO_CAREERS_URL, DEFTAI_CO_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`DeftAI: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`DeftAI: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`DeftaiCo: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
@@ -46,15 +65,16 @@ export class DeftaiCoService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
       requestTimeout: input.requestTimeout ?? DEFTAI_CO_DEFAULT_TIMEOUT_SECONDS,
+      allowedRedirectHosts: DEFTAI_CO_ALLOWED_HOSTS,
     });
 
-    const fetchUrl = input.companyUrl || DEFTAI_CO_CAREERS_URL;
-    const companyUrl = input.companyUrl || DEFTAI_CO_ORIGIN;
+    const fetchUrl = careersUrl;
+    const companyUrl = new URL(careersUrl).origin;
     const res = await client.get<string>(fetchUrl);
     const $ = cheerio.load(res.data);
     return this.parsePage($, companyUrl);

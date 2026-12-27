@@ -1633,7 +1633,7 @@ export class JobsService implements OnModuleInit {
       const outcome = response.diagnostics?.reason;
       this.metrics.scraperRequestsTotal.inc({
         site,
-        status: !outcome ? 'success' : response.jobs.length > 0 ? 'partial' : outcome,
+        status: !outcome || outcome === 'ok' ? 'success' : response.jobs.length > 0 ? 'partial' : outcome,
       });
       // Tag each job with the site it came from
       for (const job of response.jobs) {

@@ -11,6 +11,7 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   BrowserPool,
   createHttpClient,
   describeUrlForLog,
@@ -19,6 +20,7 @@ import {
   htmlToPlainText,
   parseLocationText,
   pinUrlToHosts,
+  resolveCareersUrl,
 } from '@ever-jobs/common';
 import * as cheerio from 'cheerio';
 import type { AnyNode } from 'domhandler';
@@ -51,8 +53,26 @@ export class XgsEnergyService implements IScraper {
   private readonly logger = new Logger(XgsEnergyService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, XGSENERGY_CAREERS_URL, XGSENERGY_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`XGS Energy: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`XGS Energy: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       if (jobs.length === 0) {
         return new JobResponseDto(
           [],
@@ -69,7 +89,7 @@ export class XgsEnergyService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const timeoutSeconds = input.requestTimeout ?? XGSENERGY_DEFAULT_TIMEOUT_SECONDS;
     const client = createHttpClient({
       proxies: input.proxies,
@@ -79,7 +99,6 @@ export class XgsEnergyService implements IScraper {
       allowedRedirectHosts: XGSENERGY_ALLOWED_HOSTS,
     });
 
-    const careersUrl = this.careersUrl(input);
     let html: string;
     try {
       const res = await client.get<string>(careersUrl);
@@ -197,28 +216,6 @@ export class XgsEnergyService implements IScraper {
     }
   }
 
-  /**
-   * The careers page to fetch: the caller's `companyUrl` when it is on
-   * xgsenergy.com (or a subdomain), otherwise this plugin's board.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-soundryx` does: a company
-   * plugin scrapes one company, so an off-domain, internal or malformed
-   * `companyUrl` is a mistake or an attempt to aim our HTTP client elsewhere.
-   * Neither deserves a failed scrape — ignore it and say so. `http:` is
-   * upgraded.
-   */
-  private careersUrl(input: ScraperInputDto): string {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return XGSENERGY_CAREERS_URL;
-    const pinned = pinUrlToHosts(requested, XGSENERGY_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `XGS Energy: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${XGSENERGY_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return XGSENERGY_CAREERS_URL;
-    }
-    return pinned;
-  }
 
   /** One `div.elementor-accordion-item` per role: tab title + tab content. */
   private parseItems($: cheerio.CheerioAPI, careersUrl: string): JobPostDto[] {

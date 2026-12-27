@@ -5,3 +5,5 @@ export const GENGALACTIC_APPLY_EMAIL = 'careers@gengalactic.com';
 export const GENGALACTIC_DEFAULT_RESULTS = 50;
 export const GENGALACTIC_DEFAULT_TIMEOUT_SECONDS = 30;
 export const GENGALACTIC_DETAIL_CONCURRENCY = 3;
+
+export const GENGALACTIC_ALLOWED_HOSTS: readonly string[] = ['gengalactic.com'];

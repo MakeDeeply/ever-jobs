@@ -13,8 +13,14 @@ import {
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient, HttpClient } from '@ever-jobs/common';
 import {
+  applyCareersUrlWarning,
+  createHttpClient,
+  HttpClient,
+  resolveCareersUrl,
+} from '@ever-jobs/common';
+import {
+  RENEWMFGSOL_ALLOWED_HOSTS,
   RENEWMFGSOL_CAREERS_URL,
   RENEWMFGSOL_COMPANY_NAME,
   RENEWMFGSOL_DEFAULT_RESULTS,
@@ -47,8 +53,26 @@ export class RenewmfgsolService implements IScraper {
   private readonly logger = new Logger(RenewmfgsolService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, RENEWMFGSOL_CAREERS_URL, RENEWMFGSOL_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Renew Manufacturing: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Renew Manufacturing: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`Renewmfgsol: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
@@ -61,15 +85,16 @@ export class RenewmfgsolService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
       requestTimeout: input.requestTimeout ?? RENEWMFGSOL_DEFAULT_TIMEOUT_SECONDS,
+      allowedRedirectHosts: RENEWMFGSOL_ALLOWED_HOSTS,
     });
 
-    const fetchUrl = input.companyUrl || RENEWMFGSOL_CAREERS_URL;
-    const companyUrl = input.companyUrl || RENEWMFGSOL_ORIGIN;
+    const fetchUrl = careersUrl;
+    const companyUrl = new URL(careersUrl).origin;
     const origin = new URL(fetchUrl).origin;
     const listingUrl = new URL(fetchUrl).href;
 

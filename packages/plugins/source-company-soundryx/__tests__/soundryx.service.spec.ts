@@ -147,16 +147,16 @@ describe('SoundryxService', () => {
   describe('URL pinning (Spec 1689)', () => {
     it('fetches an on-domain companyUrl and resolves tiles against it', async () => {
       respondWithPages({
-        'https://www.soundryx.com/careers/': careersHtml,
-        'https://www.soundryx.com/careers/00001-founding-electrical-engineer/':
+        'https://soundryx.com/careers/': careersHtml,
+        'https://soundryx.com/careers/00001-founding-electrical-engineer/':
           jobPages['https://soundryx.com/careers/00001-founding-electrical-engineer/'],
       });
       const res = await service.scrape(
         new ScraperInputDto({ companyUrl: 'http://www.soundryx.com/careers/' }),
       );
-      expect(getMock).toHaveBeenNthCalledWith(1, 'https://www.soundryx.com/careers/');
+      expect(getMock).toHaveBeenNthCalledWith(1, 'https://soundryx.com/careers/');
       expect(res.jobs.map((j) => j.jobUrl)).toEqual([
-        'https://www.soundryx.com/careers/00001-founding-electrical-engineer/',
+        'https://soundryx.com/careers/00001-founding-electrical-engineer/',
       ]);
     });
 
@@ -166,11 +166,11 @@ describe('SoundryxService', () => {
       ['internal IP', 'http://10.96.0.1/careers/'],
       ['IPv6 ULA', 'http://[fd00::1]/careers/'],
       ['cluster DNS', 'http://svc.cluster.local/careers/'],
-    ])('ignores a %s companyUrl and fetches the default index', async (_label, companyUrl) => {
-      live();
-      const res = await service.scrape(new ScraperInputDto({ companyUrl }));
-      expect(getMock).toHaveBeenNthCalledWith(1, 'https://soundryx.com/careers/');
-      expect(res.jobs).toHaveLength(3);
+    ])('rejects a %s companyUrl with bad_input without fetching', async (_label, companyUrl) => {
+      const res = await service.scrape(new ScraperInputDto({ companyUrl, resultsWanted: 9999 }));
+      expect(getMock).not.toHaveBeenCalled();
+      expect(res.jobs).toEqual([]);
+      expect(res.diagnostics?.reason).toBe('bad_input');
     });
 
     it('never follows a tile that links off soundryx.com', async () => {
@@ -226,17 +226,20 @@ describe('SoundryxService', () => {
 describe('SoundryxService companyUrl hygiene (Spec 1689)', () => {
   afterEach(() => getMock.mockReset());
 
-  it('logs only the host of a refused companyUrl, never its credentials or query', () => {
+  it('logs only the host and path of a refused companyUrl, never its credentials or query', async () => {
     const svc = new SoundryxService();
-    const debug = jest
-      .spyOn((svc as unknown as { logger: { debug: (m: string) => void } }).logger, 'debug')
+    const warn = jest
+      .spyOn((svc as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn')
       .mockImplementation(() => undefined);
-    (svc as unknown as { careersUrl(input: ScraperInputDto): string }).careersUrl(
+    const res = await svc.scrape(
       new ScraperInputDto({ companyUrl: 'https://user:s3cret@evil.example/x?token=t0k' }),
     );
-    const logged = debug.mock.calls.map((call) => String(call[0])).join('\n');
-    expect(logged).toContain('evil.example');
+    const logged = warn.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(res.diagnostics?.reason).toBe('bad_input');
+    expect(logged).toContain('evil.example/x');
     expect(logged).not.toMatch(/s3cret|t0k|user:/);
+    expect(res.diagnostics?.detail).not.toMatch(/s3cret|t0k|user:/);
+    warn.mockRestore();
   });
 
   it('pins every redirect hop to the plugin allowlist', async () => {

@@ -16,8 +16,14 @@ import {
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient, markdownConverter } from '@ever-jobs/common';
 import {
+  applyCareersUrlWarning,
+  createHttpClient,
+  markdownConverter,
+  resolveCareersUrl,
+} from '@ever-jobs/common';
+import {
+  LAUNCHPADBUILD_AI_ALLOWED_HOSTS,
   LAUNCHPADBUILD_AI_CAREERS_URL,
   LAUNCHPADBUILD_AI_COMPANY_NAME,
   LAUNCHPADBUILD_AI_DEFAULT_RESULTS,
@@ -59,8 +65,26 @@ export class LaunchpadbuildAiService implements IScraper {
   private readonly logger = new Logger(LaunchpadbuildAiService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, LAUNCHPADBUILD_AI_CAREERS_URL, LAUNCHPADBUILD_AI_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Launchpad Build AI: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Launchpad Build AI: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`Launchpad Build AI: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
@@ -73,14 +97,15 @@ export class LaunchpadbuildAiService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
       requestTimeout: input.requestTimeout ?? LAUNCHPADBUILD_AI_DEFAULT_TIMEOUT_SECONDS,
+      allowedRedirectHosts: LAUNCHPADBUILD_AI_ALLOWED_HOSTS,
     });
 
-    const companyUrl = input.companyUrl || LAUNCHPADBUILD_AI_CAREERS_URL;
+    const companyUrl = careersUrl;
     const startRes = await client.get<string>(companyUrl);
     const $ = cheerio.load(startRes.data);
     const refs = this.parseCareersList($, companyUrl);

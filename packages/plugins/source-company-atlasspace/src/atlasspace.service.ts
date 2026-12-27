@@ -16,8 +16,14 @@ import {
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient, markdownConverter } from '@ever-jobs/common';
 import {
+  applyCareersUrlWarning,
+  createHttpClient,
+  markdownConverter,
+  resolveCareersUrl,
+} from '@ever-jobs/common';
+import {
+  ATLASSPACE_ALLOWED_HOSTS,
   ATLASSPACE_CAREERS_URL,
   ATLASSPACE_COMPANY_NAME,
   ATLASSPACE_DEFAULT_RESULTS,
@@ -51,8 +57,26 @@ export class AtlasspaceService implements IScraper {
   private readonly logger = new Logger(AtlasspaceService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, ATLASSPACE_CAREERS_URL, ATLASSPACE_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`ATLAS Space: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`ATLAS Space: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`ATLAS Space Operations: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
@@ -65,14 +89,15 @@ export class AtlasspaceService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
       requestTimeout: input.requestTimeout ?? ATLASSPACE_DEFAULT_TIMEOUT_SECONDS,
+      allowedRedirectHosts: ATLASSPACE_ALLOWED_HOSTS,
     });
 
-    const companyUrl = input.companyUrl || ATLASSPACE_CAREERS_URL;
+    const companyUrl = careersUrl;
     const startRes = await client.get<string>(companyUrl);
     const $ = cheerio.load(startRes.data);
     const refs = this.parseCareersList($, companyUrl);
