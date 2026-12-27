@@ -1,8 +1,12 @@
+import { JobPostDto, JobResponseDto, ScrapeDiagnostics } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   describeUrlForLog,
+  describeUrlHostPathForLog,
   isPubliclyRoutableHostname,
   pinUrlToHosts,
   PIN_URL_MAX_LENGTH,
+  resolveCareersUrl,
 } from '../src/utils/url-guard';
 
 describe('pinUrlToHosts (Spec 1689)', () => {
@@ -324,5 +328,131 @@ describe('describeUrlForLog (Spec 1689)', () => {
       expect(typeof out).toBe('string');
     }
     expect(describeUrlForLog('http://[::1')).toBe('<unparseable>');
+  });
+});
+
+describe('describeUrlHostPathForLog (Spec 5180)', () => {
+  it('keeps only host and path, stripping credentials, query strings, and fragments', () => {
+    expect(describeUrlHostPathForLog('https://mundane.co/jobs?token=abc#section')).toBe('mundane.co/jobs');
+    expect(describeUrlHostPathForLog('https://user:secret@mundane.co/jobs?api_key=xyz')).toBe('mundane.co/jobs');
+    expect(describeUrlHostPathForLog('https://mundane.co/')).toBe('mundane.co');
+    expect(describeUrlHostPathForLog('www.mundane.co/careers')).toBe('www.mundane.co/careers');
+  });
+
+  it('returns <unparseable> for empty, non-http schemes, or malformed URLs', () => {
+    for (const raw of [undefined, null, '', '   ', 'javascript:alert(1)', 'file:///etc/passwd', 'http://[::1']) {
+      expect(describeUrlHostPathForLog(raw)).toBe('<unparseable>');
+    }
+  });
+});
+
+describe('resolveCareersUrl (Spec 5180)', () => {
+  const CANONICAL = 'https://www.naviermaritime.com/careers';
+  const HOSTS = ['naviermaritime.com', 'navierboat.com'];
+
+  it('returns canonicalUrl without warning when omitted, bare domain, or root homepage', () => {
+    for (const input of [
+      undefined,
+      null,
+      '',
+      '   ',
+      'naviermaritime.com',
+      'https://naviermaritime.com',
+      'https://www.naviermaritime.com/',
+      'http://navierboat.com/',
+      'navierboat.com',
+      'https://naviermaritime.com/#careers',
+    ]) {
+      expect(resolveCareersUrl(input, CANONICAL, HOSTS)).toEqual({ ok: true, url: CANONICAL });
+    }
+  });
+
+  it('matches canonicalUrl ignoring http->https, www., trailing slash, and #fragment', () => {
+    for (const input of [
+      'https://www.naviermaritime.com/careers',
+      'https://naviermaritime.com/careers/',
+      'http://www.naviermaritime.com/careers#openings',
+      'naviermaritime.com/careers',
+    ]) {
+      expect(resolveCareersUrl(input, CANONICAL, HOSTS)).toEqual({ ok: true, url: CANONICAL });
+    }
+  });
+
+  it('fetches non-canonical same-host paths and query URLs with a host/path-only warning', () => {
+    const res = resolveCareersUrl('https://www.naviermaritime.com/jobs?token=secret123#top', CANONICAL, HOSTS);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.url).toBe('https://www.naviermaritime.com/jobs?token=secret123#top');
+      expect(res.warning).toContain('www.naviermaritime.com/jobs');
+      expect(res.warning).toContain(CANONICAL);
+      expect(res.warning).not.toContain('secret123');
+      expect(res.warning).not.toContain('token');
+    }
+
+    const legacyPath = resolveCareersUrl('https://navierboat.com/careers', CANONICAL, HOSTS);
+    expect(legacyPath.ok).toBe(true);
+    if (legacyPath.ok) {
+      expect(legacyPath.url).toBe('https://navierboat.com/careers');
+      expect(legacyPath.warning).toContain('navierboat.com/careers');
+      expect(legacyPath.warning).toContain(CANONICAL);
+    }
+
+    const canonicalWithQuery = resolveCareersUrl('https://www.naviermaritime.com/careers?dept=eng', CANONICAL, HOSTS);
+    expect(canonicalWithQuery.ok).toBe(true);
+    if (canonicalWithQuery.ok) {
+      expect(canonicalWithQuery.url).toBe('https://www.naviermaritime.com/careers?dept=eng');
+      expect(canonicalWithQuery.warning).toContain('www.naviermaritime.com/careers');
+      expect(canonicalWithQuery.warning).not.toContain('dept=eng');
+    }
+  });
+
+  it('rejects off-domain, private, malformed, or credential-bearing URLs with bad_input and no secret leakage', () => {
+    for (const bad of [
+      'https://evil.com/careers?secret=tok',
+      'https://user:hunter2@naviermaritime.com/careers?api_key=k99',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://127.0.0.1/careers',
+      'javascript:alert(1)',
+    ]) {
+      const res = resolveCareersUrl(bad, CANONICAL, HOSTS);
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.diagnostics.reason).toBe('bad_input');
+        expect(res.diagnostics.detail).toContain(CANONICAL);
+        expect(res.diagnostics.detail).not.toContain('hunter2');
+        expect(res.diagnostics.detail).not.toContain('k99');
+        expect(res.diagnostics.detail).not.toContain('tok');
+      }
+    }
+  });
+});
+
+describe('applyCareersUrlWarning (Spec 5180)', () => {
+  const WARN = 'non-canonical companyUrl "mundane.co/join-us" (canonical: https://mundane.co/careers)';
+
+  it('returns response unchanged when warning is absent', () => {
+    const resp = new JobResponseDto([]);
+    expect(applyCareersUrlWarning(resp, undefined)).toBe(resp);
+  });
+
+  it('attaches ok diagnostic when jobs > 0 and no existing diagnostics', () => {
+    const resp = new JobResponseDto([new JobPostDto({ id: '1', title: 'Eng', companyName: 'M' })]);
+    const out = applyCareersUrlWarning(resp, WARN);
+    expect(out.diagnostics?.reason).toBe('ok');
+    expect(out.diagnostics?.detail).toBe(WARN);
+  });
+
+  it('attaches empty diagnostic when jobs === 0 and no existing diagnostics', () => {
+    const resp = new JobResponseDto([]);
+    const out = applyCareersUrlWarning(resp, WARN);
+    expect(out.diagnostics?.reason).toBe('empty');
+    expect(out.diagnostics?.detail).toBe(WARN);
+  });
+
+  it('preserves existing diagnostic reason and appends warning to detail', () => {
+    const resp = new JobResponseDto([], new ScrapeDiagnostics('not_found', 'HTTP 404'));
+    const out = applyCareersUrlWarning(resp, WARN);
+    expect(out.diagnostics?.reason).toBe('not_found');
+    expect(out.diagnostics?.detail).toBe(`HTTP 404; ${WARN}`);
   });
 });

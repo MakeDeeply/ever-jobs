@@ -10,11 +10,11 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   createHttpClient,
-  describeUrlForLog,
   firstPublicUrl,
   parseLocationText,
-  pinUrlToHosts,
+  resolveCareersUrl,
 } from '@ever-jobs/common';
 import {
   MINERVAHUMANOIDS_ALLOWED_HOSTS,
@@ -41,27 +41,43 @@ export class MinervaHumanoidsService implements IScraper {
   private readonly logger = new Logger(MinervaHumanoidsService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(
+      input.companyUrl,
+      `${MINERVAHUMANOIDS_ORIGIN}/careers`,
+      MINERVAHUMANOIDS_ALLOWED_HOSTS,
+    );
+    if (!resolved.ok) {
+      this.logger.warn(`Minerva Humanoids: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Minerva Humanoids: ${resolved.warning}`);
+    }
+
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, new URL(resolved.url).origin);
       if (jobs.length === 0) {
-        return new JobResponseDto(
-          [],
-          new ScrapeDiagnostics('empty', 'no jobs in the Minerva Humanoids published content'),
+        return applyCareersUrlWarning(
+          new JobResponseDto(
+            [],
+            new ScrapeDiagnostics('empty', 'no jobs in the Minerva Humanoids published content'),
+          ),
+          resolved.warning,
         );
       }
       const out = this.applyInput(jobs, input);
       this.logger.log(`Minerva Humanoids: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return applyCareersUrlWarning(new JobResponseDto(out), resolved.warning);
     } catch (error: unknown) {
       const diagnostics = classifyScrapeError(error);
       this.logger.error(
         `Minerva Humanoids scrape failed [${diagnostics.reason}]: ${diagnostics.detail}`,
       );
-      return new JobResponseDto([], diagnostics);
+      return applyCareersUrlWarning(new JobResponseDto([], diagnostics), resolved.warning);
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, origin: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -70,7 +86,6 @@ export class MinervaHumanoidsService implements IScraper {
       allowedRedirectHosts: MINERVAHUMANOIDS_ALLOWED_HOSTS,
     });
 
-    const origin = this.origin(input.companyUrl);
     const res = await client.get<string>(`${origin}${MINERVAHUMANOIDS_PUBLISHED_PATH}`);
     const payload = this.parsePublished(String(res.data ?? ''));
     const items = Array.isArray(payload?.content?.jobs) ? payload.content.jobs : [];
@@ -137,30 +152,6 @@ export class MinervaHumanoidsService implements IScraper {
       }
     }
     return parts.join('\n\n');
-  }
-
-  /**
-   * Origin of `companyUrl` (or the careers URL a caller passed) when it is on
-   * minervahumanoids.com (or a subdomain), else the default origin.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-soundryx` does: the URL is
-   * checked by `pinUrlToHosts` and the origin is read from the checked URL
-   * with the WHATWG parser, never sliced off the raw text by a regex (which
-   * kept `https://minervahumanoids.com@10.0.0.5:8080` as an "origin"). An
-   * off-domain, internal or malformed `companyUrl` is ignored, not fatal.
-   * `http:` is upgraded.
-   */
-  private origin(companyUrl?: string): string {
-    const requested = this.normalize(companyUrl);
-    if (!requested) return MINERVAHUMANOIDS_ORIGIN;
-    const pinned = pinUrlToHosts(requested, MINERVAHUMANOIDS_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `Minerva Humanoids: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${MINERVAHUMANOIDS_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return MINERVAHUMANOIDS_ORIGIN;
-    }
-    return new URL(pinned).origin;
   }
 
   private applyInput(jobs: JobPostDto[], input: ScraperInputDto): JobPostDto[] {

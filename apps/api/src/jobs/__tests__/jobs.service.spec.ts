@@ -1545,6 +1545,28 @@ describe('JobsService', () => {
       );
     });
 
+    it('keeps status=success when a plugin returns jobs with an ok diagnostic (Spec 5180)', async () => {
+      const service = createService([
+        [
+          Site.LINKEDIN,
+          reporting(
+            [{ title: 'One' }],
+            new ScrapeDiagnostics('ok', 'non-canonical companyUrl "acme.com/jobs" (canonical: https://acme.com/careers)'),
+          ),
+        ],
+      ]);
+
+      const { perSource } = await service.searchJobsWithDiagnostics(
+        new ScraperInputDto({ siteType: [Site.LINKEDIN] }),
+      );
+
+      expect(perSource[0].reason).toBe('ok');
+      expect(perSource[0].detail).toContain('non-canonical companyUrl');
+      expect((service as any).metrics.scraperRequestsTotal.inc).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'success' }),
+      );
+    });
+
     describe('raw HTTP capture — Spec 5161', () => {
       const rawEntry = (url: string): RawHttpEntry => ({
         seq: 0,

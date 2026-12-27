@@ -172,11 +172,23 @@ describe('HlaboratoriesService', () => {
 
     await service.scrape(
       new ScraperInputDto({
-        companyUrl: 'https://example.com/careers',
+        companyUrl: 'https://jobs.hlaboratories.com/careers',
         resultsWanted: 999,
       }),
     );
 
-    expect(getMock).toHaveBeenCalledWith('https://example.com/api/recruitment/roles?open_only=true');
+    expect(getMock).toHaveBeenCalledWith('https://jobs.hlaboratories.com/api/recruitment/roles?open_only=true');
+  });
+
+  it('rejects an off-domain companyUrl with bad_input without making HTTP requests (Spec 5180)', async () => {
+    const response = await service.scrape(
+      new ScraperInputDto({ companyUrl: 'https://evil.example/careers?token=secret', resultsWanted: 999 }),
+    );
+
+    expect(getMock).not.toHaveBeenCalled();
+    expect(response.jobs).toEqual([]);
+    expect(response.diagnostics?.reason).toBe('bad_input');
+    expect(response.diagnostics?.detail).toContain('evil.example/careers');
+    expect(response.diagnostics?.detail).not.toContain('secret');
   });
 });

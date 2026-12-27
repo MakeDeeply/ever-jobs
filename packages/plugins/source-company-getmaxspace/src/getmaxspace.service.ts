@@ -9,7 +9,12 @@ import {
   ScrapeDiagnostics,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient, describeUrlForLog, parseLocationText, pinUrlToHosts } from '@ever-jobs/common';
+import {
+  applyCareersUrlWarning,
+  createHttpClient,
+  parseLocationText,
+  resolveCareersUrl,
+} from '@ever-jobs/common';
 import * as cheerio from 'cheerio';
 import {
   GETMAXSPACE_ALLOWED_HOSTS,
@@ -33,8 +38,26 @@ export class GetMaxSpaceService implements IScraper {
   private readonly logger = new Logger(GetMaxSpaceService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, GETMAXSPACE_CAREERS_URL, GETMAXSPACE_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Max Space: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Max Space: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       if (jobs.length === 0) {
         return new JobResponseDto(
           [],
@@ -51,7 +74,7 @@ export class GetMaxSpaceService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -60,7 +83,6 @@ export class GetMaxSpaceService implements IScraper {
       allowedRedirectHosts: GETMAXSPACE_ALLOWED_HOSTS,
     });
 
-    const careersUrl = this.careersUrl(input);
     const res = await client.get<string>(careersUrl);
     const rows = this.parseCareersPage(cheerio.load(String(res.data ?? '')));
     return rows
@@ -68,27 +90,6 @@ export class GetMaxSpaceService implements IScraper {
       .filter((job): job is JobPostDto => job !== null);
   }
 
-  /**
-   * The careers page to fetch: the caller's `companyUrl` when it is on
-   * getmaxspace.com (or a subdomain), otherwise this plugin's board.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-rdw` does: a company plugin
-   * scrapes one company, so an off-domain, internal or malformed `companyUrl`
-   * is a mistake or an attempt to aim our HTTP client elsewhere. Neither
-   * deserves a failed scrape — ignore it and say so. `http:` is upgraded.
-   */
-  private careersUrl(input: ScraperInputDto): string {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return GETMAXSPACE_CAREERS_URL;
-    const pinned = pinUrlToHosts(requested, GETMAXSPACE_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `Max Space: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${GETMAXSPACE_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return GETMAXSPACE_CAREERS_URL;
-    }
-    return pinned;
-  }
 
   private parseCareersPage($: cheerio.CheerioAPI): GetMaxSpaceJobRow[] {
     const rows: GetMaxSpaceJobRow[] = [];

@@ -14,13 +14,14 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   BrowserPool,
   createHttpClient,
-  describeUrlForLog,
   extractJobType,
   markdownConverter,
   parseLocationText,
   pinUrlToHosts,
+  resolveCareersUrl,
 } from '@ever-jobs/common';
 import type { Page } from 'playwright';
 import {
@@ -57,12 +58,24 @@ export class MundaneCoService implements IScraper, OnModuleDestroy {
   }
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, MUNDANE_JOIN_URL, MUNDANE_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Mundane: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Mundane: ${resolved.warning}`);
+    }
+
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, resolved.url);
       if (jobs.length === 0) {
-        return new JobResponseDto(
-          [],
-          new ScrapeDiagnostics('empty', 'no job entries found in the Mundane careers bundle'),
+        return applyCareersUrlWarning(
+          new JobResponseDto(
+            [],
+            new ScrapeDiagnostics('empty', 'no job entries found in the Mundane careers bundle'),
+          ),
+          resolved.warning,
         );
       }
 
@@ -70,11 +83,11 @@ export class MundaneCoService implements IScraper, OnModuleDestroy {
 
       const out = this.applyInput(jobs, input);
       this.logger.log(`Mundane: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return applyCareersUrlWarning(new JobResponseDto(out), resolved.warning);
     } catch (error: unknown) {
       const diagnostics = classifyScrapeError(error);
       this.logger.error(`Mundane scrape failed [${diagnostics.reason}]: ${diagnostics.detail}`);
-      return new JobResponseDto([], diagnostics);
+      return applyCareersUrlWarning(new JobResponseDto([], diagnostics), resolved.warning);
     } finally {
       // Opt-in only (MUNDANE_CO_CLOSE_BROWSER_POOL_AFTER_SCRAPE=true): the
       // fork closed the process-global pool here on every scrape, which
@@ -85,7 +98,7 @@ export class MundaneCoService implements IScraper, OnModuleDestroy {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -94,7 +107,6 @@ export class MundaneCoService implements IScraper, OnModuleDestroy {
       allowedRedirectHosts: MUNDANE_ALLOWED_HOSTS,
     });
 
-    const careersUrl = this.careersUrl(input);
     const shellRes = await client.get<string>(careersUrl);
     const shellHtml = String(shellRes.data ?? '');
 
@@ -119,28 +131,6 @@ export class MundaneCoService implements IScraper, OnModuleDestroy {
     return entries
       .map((entry) => this.toJobPost(entry))
       .filter((job): job is JobPostDto => job !== null);
-  }
-
-  /**
-   * The careers page to fetch: the caller's `companyUrl` when it is on
-   * mundane.co (or a subdomain), otherwise this plugin's board.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-rdw` does: a company plugin
-   * scrapes one company, so an off-domain, internal or malformed `companyUrl`
-   * is a mistake or an attempt to aim our HTTP client elsewhere. Neither
-   * deserves a failed scrape — ignore it and say so. `http:` is upgraded.
-   */
-  private careersUrl(input: ScraperInputDto): string {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return MUNDANE_JOIN_URL;
-    const pinned = pinUrlToHosts(requested, MUNDANE_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `Mundane: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${MUNDANE_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return MUNDANE_JOIN_URL;
-    }
-    return pinned;
   }
 
   /** `/assets/index-{hash}.js` referenced by the careers shell. */

@@ -9,7 +9,7 @@ import {
   ScrapeDiagnostics,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient, describeUrlForLog, pinUrlToHosts } from '@ever-jobs/common';
+import { applyCareersUrlWarning, createHttpClient, resolveCareersUrl } from '@ever-jobs/common';
 import * as cheerio from 'cheerio';
 import {
   INT_DYN_ALLOWED_HOSTS,
@@ -37,27 +37,39 @@ export class IntDynService implements IScraper {
   private readonly logger = new Logger(IntDynService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, INT_DYN_ORIGIN, INT_DYN_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Integrated Dynamics: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Integrated Dynamics: ${resolved.warning}`);
+    }
+
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, this.stripHash(resolved.url));
       if (jobs.length === 0) {
-        return new JobResponseDto(
-          [],
-          new ScrapeDiagnostics('empty', 'no job cards in the Integrated Dynamics careers section'),
+        return applyCareersUrlWarning(
+          new JobResponseDto(
+            [],
+            new ScrapeDiagnostics('empty', 'no job cards in the Integrated Dynamics careers section'),
+          ),
+          resolved.warning,
         );
       }
       const out = this.applyInput(jobs, input);
       this.logger.log(`Integrated Dynamics: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return applyCareersUrlWarning(new JobResponseDto(out), resolved.warning);
     } catch (error: unknown) {
       const diagnostics = classifyScrapeError(error);
       this.logger.error(
         `Integrated Dynamics scrape failed [${diagnostics.reason}]: ${diagnostics.detail}`,
       );
-      return new JobResponseDto([], diagnostics);
+      return applyCareersUrlWarning(new JobResponseDto([], diagnostics), resolved.warning);
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -66,7 +78,6 @@ export class IntDynService implements IScraper {
       allowedRedirectHosts: INT_DYN_ALLOWED_HOSTS,
     });
 
-    const careersUrl = this.pageUrl(input);
     const res = await client.get<string>(careersUrl);
     const rows = this.parseCareersPage(cheerio.load(String(res.data ?? '')));
     return rows
@@ -121,30 +132,8 @@ export class IntDynService implements IScraper {
     return parts.join('\n\n');
   }
 
-  /**
-   * The page to fetch: the caller's `companyUrl` when it is on int-dyn.com
-   * (or a subdomain), otherwise the site root. The careers board lives at the
-   * `#Careers` anchor of the one-page site, so the fragment is stripped.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-soundryx` does: a company
-   * plugin scrapes one company, so an off-domain, internal or malformed
-   * `companyUrl` is a mistake or an attempt to aim our HTTP client elsewhere.
-   * Neither deserves a failed scrape — ignore it and say so. `http:` is
-   * upgraded.
-   */
-  private pageUrl(input: ScraperInputDto): string {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return INT_DYN_ORIGIN;
-    const pinned = pinUrlToHosts(requested, INT_DYN_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `Integrated Dynamics: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${INT_DYN_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return INT_DYN_ORIGIN;
-    }
-    const url = new URL(pinned);
-    url.hash = '';
-    return url.toString();
+  private stripHash(raw: string): string {
+    return raw.split('#')[0];
   }
 
   private applyInput(jobs: JobPostDto[], input: ScraperInputDto): JobPostDto[] {

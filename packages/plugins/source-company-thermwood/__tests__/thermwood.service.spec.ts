@@ -151,14 +151,11 @@ describe('ThermwoodService', () => {
       ['internal IP', 'http://172.16.0.10/'],
       ['IPv6 loopback', 'http://[::1]/'],
       ['dotless name', 'http://intranet/jobs'],
-    ])('ignores a %s companyUrl and fetches the default board', async (_label, companyUrl) => {
-      respondWith(careersHtml);
-      const res = await service.scrape(new ScraperInputDto({ companyUrl }));
-      expect(getMock).toHaveBeenCalledTimes(1);
-      expect(getMock).toHaveBeenCalledWith(
-        'https://www.thermwood.com/employment-opportunities.htm',
-      );
-      expect(res.jobs[0].jobUrl).toBe('https://www.thermwood.com/employment-opportunities.htm');
+    ])('rejects a %s companyUrl with bad_input without fetching', async (_label, companyUrl) => {
+      const res = await service.scrape(new ScraperInputDto({ companyUrl, resultsWanted: 9999 }));
+      expect(getMock).not.toHaveBeenCalled();
+      expect(res.jobs).toEqual([]);
+      expect(res.diagnostics?.reason).toBe('bad_input');
     });
   });
 });
@@ -166,17 +163,20 @@ describe('ThermwoodService', () => {
 describe('ThermwoodService companyUrl hygiene (Spec 1689)', () => {
   afterEach(() => getMock.mockReset());
 
-  it('logs only the host of a refused companyUrl, never its credentials or query', () => {
+  it('logs only the host and path of a refused companyUrl, never its credentials or query', async () => {
     const svc = new ThermwoodService();
-    const debug = jest
-      .spyOn((svc as unknown as { logger: { debug: (m: string) => void } }).logger, 'debug')
+    const warn = jest
+      .spyOn((svc as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn')
       .mockImplementation(() => undefined);
-    (svc as unknown as { careersUrl(input: ScraperInputDto): string }).careersUrl(
+    const res = await svc.scrape(
       new ScraperInputDto({ companyUrl: 'https://user:s3cret@evil.example/x?token=t0k' }),
     );
-    const logged = debug.mock.calls.map((call) => String(call[0])).join('\n');
-    expect(logged).toContain('evil.example');
+    const logged = warn.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(res.diagnostics?.reason).toBe('bad_input');
+    expect(logged).toContain('evil.example/x');
     expect(logged).not.toMatch(/s3cret|t0k|user:/);
+    expect(res.diagnostics?.detail).not.toMatch(/s3cret|t0k|user:/);
+    warn.mockRestore();
   });
 
   it('pins every redirect hop to the plugin allowlist', async () => {

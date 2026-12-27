@@ -141,7 +141,7 @@ describe('KyberlabsAiService', () => {
   });
 
   it('uses the provided companyUrl for the initial request and resolves apply links against it', async () => {
-    const customUrl = 'https://example.com/careers';
+    const customUrl = 'https://kyberlabs.ai/open-roles';
     getMock.mockResolvedValueOnce({ data: fixture });
 
     const response = await service.scrape(
@@ -149,8 +149,8 @@ describe('KyberlabsAiService', () => {
     );
 
     expect(getMock).toHaveBeenCalledWith(customUrl);
-    expect(response.jobs[0].companyUrl).toBe(customUrl);
-    expect(response.jobs[0].applyUrl).toBe('https://example.com/careers/mech');
+    expect(response.jobs[0].companyUrl).toBe('https://kyberlabs.ai');
+    expect(response.jobs[0].applyUrl).toBe('https://kyberlabs.ai/mech');
   });
 
   it('returns an empty list when the careers page has no open roles', async () => {
@@ -174,5 +174,17 @@ describe('KyberlabsAiService', () => {
 
     expect(response.jobs).toHaveLength(1);
     expect(response.jobs[0].title).toBe('Mechanical Engineer');
+  });
+
+  it('rejects an off-domain companyUrl with bad_input without making HTTP requests (Spec 5180)', async () => {
+    const response = await service.scrape(
+      new ScraperInputDto({ companyUrl: 'https://evil.example/careers?token=secret', resultsWanted: 999 }),
+    );
+
+    expect(getMock).not.toHaveBeenCalled();
+    expect(response.jobs).toEqual([]);
+    expect(response.diagnostics?.reason).toBe('bad_input');
+    expect(response.diagnostics?.detail).toContain('evil.example/careers');
+    expect(response.diagnostics?.detail).not.toContain('secret');
   });
 });

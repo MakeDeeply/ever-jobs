@@ -13,8 +13,9 @@ import {
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient } from '@ever-jobs/common';
+import { applyCareersUrlWarning, createHttpClient, resolveCareersUrl } from '@ever-jobs/common';
 import {
+  KYBERLABS_AI_ALLOWED_HOSTS,
   KYBERLABS_AI_CAREERS_URL,
   KYBERLABS_AI_COMPANY_NAME,
   KYBERLABS_AI_DEFAULT_RESULTS,
@@ -33,8 +34,26 @@ export class KyberlabsAiService implements IScraper {
   private readonly logger = new Logger(KyberlabsAiService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, KYBERLABS_AI_CAREERS_URL, KYBERLABS_AI_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Kyber Labs: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Kyber Labs: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`KyberlabsAi: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
@@ -47,15 +66,16 @@ export class KyberlabsAiService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
       requestTimeout: input.requestTimeout ?? KYBERLABS_AI_DEFAULT_TIMEOUT_SECONDS,
+      allowedRedirectHosts: KYBERLABS_AI_ALLOWED_HOSTS,
     });
 
-    const fetchUrl = input.companyUrl || KYBERLABS_AI_CAREERS_URL;
-    const companyUrl = input.companyUrl || KYBERLABS_AI_ORIGIN;
+    const fetchUrl = careersUrl;
+    const companyUrl = new URL(careersUrl).origin;
     const res = await client.get<string>(fetchUrl);
     const $ = cheerio.load(res.data);
     return this.parsePage($, companyUrl, fetchUrl);

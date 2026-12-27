@@ -13,7 +13,14 @@ import {
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
-import { BrowserPool, createHttpClient, describeUrlForLog, pinUrlToHosts } from '@ever-jobs/common';
+import {
+  applyCareersUrlWarning,
+  BrowserPool,
+  createHttpClient,
+  describeUrlForLog,
+  pinUrlToHosts,
+  resolveCareersUrl,
+} from '@ever-jobs/common';
 import type { Page } from 'playwright';
 import {
   PULSESPACE_ALLOWED_HOSTS,
@@ -71,17 +78,30 @@ export class PulsespaceService implements IScraper, OnModuleDestroy {
   }
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(
+      input.companyUrl,
+      PULSESPACE_CAREERS_URL,
+      PULSESPACE_ALLOWED_HOSTS,
+    );
+    if (!resolved.ok) {
+      this.logger.warn(`Pulsespace: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Pulsespace: ${resolved.warning}`);
+    }
+
     try {
-      const jobs = await this.fetchJobs(input, this.strategy());
+      const jobs = await this.fetchJobs(input, this.strategy(), resolved.url);
       const out = this.applyInput(jobs, input);
       this.logger.log(`Pulsespace: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return applyCareersUrlWarning(new JobResponseDto(out), resolved.warning);
     } catch (error: unknown) {
       const diagnostics = classifyScrapeError(error);
       this.logger.error(
         `Pulsespace scrape failed [${diagnostics.reason}]: ${diagnostics.detail ?? this.errorLabel(error)}`,
       );
-      return new JobResponseDto([], diagnostics);
+      return applyCareersUrlWarning(new JobResponseDto([], diagnostics), resolved.warning);
     }
   }
 
@@ -103,13 +123,14 @@ export class PulsespaceService implements IScraper, OnModuleDestroy {
   private async fetchJobs(
     input: ScraperInputDto,
     strategy: PulsespaceStrategy,
+    startUrl: string,
   ): Promise<JobPostDto[]> {
-    if (strategy === 'bundle') return this.fetchBundleJobs(input);
-    if (strategy === 'rendered') return this.fetchRenderedJobs(input);
+    if (strategy === 'bundle') return this.fetchBundleJobs(input, startUrl);
+    if (strategy === 'rendered') return this.fetchRenderedJobs(input, startUrl);
 
     let bundleOutcome: string;
     try {
-      const jobs = await this.fetchBundleJobs(input);
+      const jobs = await this.fetchBundleJobs(input, startUrl);
       if (jobs.length > 0) return jobs;
       bundleOutcome = 'returned no jobs';
     } catch (error: unknown) {
@@ -119,37 +140,15 @@ export class PulsespaceService implements IScraper, OnModuleDestroy {
     this.logger.log(
       `Pulsespace: bundle strategy ${bundleOutcome}; falling back to the rendered page`,
     );
-    return this.fetchRenderedJobs(input);
-  }
-
-  /**
-   * The caller's `companyUrl` when it is an https URL on pulsespace.com (or a
-   * subdomain), otherwise `null`.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-rdw` does. This matters most
-   * for the rendered strategy: the URL is opened in a real Chromium, which runs
-   * the page's JavaScript from inside our network. An off-domain, internal or
-   * malformed value is ignored and the default board is used.
-   */
-  private pinnedCompanyUrl(input: ScraperInputDto): string | null {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return null;
-    const pinned = pinUrlToHosts(requested, PULSESPACE_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `Pulsespace: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${PULSESPACE_ALLOWED_HOSTS.join(', ')}`,
-      );
-    }
-    return pinned;
+    return this.fetchRenderedJobs(input, startUrl);
   }
 
   // ─── rendered strategy (Spec 5134) ─────────────────────────────────────────
 
-  private async fetchRenderedJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchRenderedJobs(input: ScraperInputDto, startUrl: string): Promise<JobPostDto[]> {
     const proxy = input.proxies?.[0];
     const timeoutMs =
       (input.requestTimeout ?? PULSESPACE_DEFAULT_TIMEOUT_SECONDS) * 1000;
-    const startUrl = this.pinnedCompanyUrl(input) ?? PULSESPACE_CAREERS_URL;
     const origin = new URL(startUrl).origin;
     const companyUrl = origin;
 
@@ -447,7 +446,7 @@ export class PulsespaceService implements IScraper, OnModuleDestroy {
    * its `wve` job map. Two requests and no browser; stopped matching live
    * after the site rebuild (Spec 5134) but kept so it can be chosen again.
    */
-  private async fetchBundleJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchBundleJobs(input: ScraperInputDto, fetchUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -456,9 +455,7 @@ export class PulsespaceService implements IScraper, OnModuleDestroy {
       allowedRedirectHosts: PULSESPACE_ALLOWED_HOSTS,
     });
 
-    const requested = this.pinnedCompanyUrl(input);
-    const fetchUrl = requested ?? PULSESPACE_CAREERS_URL;
-    const companyUrl = requested ?? PULSESPACE_ORIGIN;
+    const companyUrl = input.companyUrl?.trim() ? fetchUrl : PULSESPACE_ORIGIN;
     const origin = new URL(fetchUrl).origin;
 
     const listingRes = await client.get<string>(fetchUrl);

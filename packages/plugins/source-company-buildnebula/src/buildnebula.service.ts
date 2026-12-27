@@ -13,7 +13,7 @@ import {
   ScrapeDiagnostics,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient, describeUrlForLog, pinUrlToHosts } from '@ever-jobs/common';
+import { applyCareersUrlWarning, createHttpClient, resolveCareersUrl } from '@ever-jobs/common';
 import {
   BUILDNEBULA_ALLOWED_HOSTS,
   BUILDNEBULA_COMPANY_NAME,
@@ -39,25 +39,41 @@ export class BuildnebulaService implements IScraper {
   private readonly logger = new Logger(BuildnebulaService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(
+      input.companyUrl,
+      `${BUILDNEBULA_ORIGIN}/careers`,
+      BUILDNEBULA_ALLOWED_HOSTS,
+    );
+    if (!resolved.ok) {
+      this.logger.warn(`Nebula: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Nebula: ${resolved.warning}`);
+    }
+
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, new URL(resolved.url).origin);
       if (jobs.length === 0) {
-        return new JobResponseDto(
-          [],
-          new ScrapeDiagnostics('empty', 'no listings returned by the Nebula careers API'),
+        return applyCareersUrlWarning(
+          new JobResponseDto(
+            [],
+            new ScrapeDiagnostics('empty', 'no listings returned by the Nebula careers API'),
+          ),
+          resolved.warning,
         );
       }
       const out = this.applyInput(jobs, input);
       this.logger.log(`Nebula: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return applyCareersUrlWarning(new JobResponseDto(out), resolved.warning);
     } catch (error: unknown) {
       const diagnostics = classifyScrapeError(error);
       this.logger.error(`Nebula scrape failed [${diagnostics.reason}]: ${diagnostics.detail}`);
-      return new JobResponseDto([], diagnostics);
+      return applyCareersUrlWarning(new JobResponseDto([], diagnostics), resolved.warning);
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, origin: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -66,7 +82,6 @@ export class BuildnebulaService implements IScraper {
       allowedRedirectHosts: BUILDNEBULA_ALLOWED_HOSTS,
     });
 
-    const origin = this.origin(input.companyUrl);
     const res = await client.get<BuildnebulaListingsResponse>(
       `${origin}${BUILDNEBULA_LISTINGS_PATH}`,
     );
@@ -195,30 +210,6 @@ export class BuildnebulaService implements IScraper {
         .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
         .join(' ')
     );
-  }
-
-  /**
-   * Origin of `companyUrl` (or the careers URL a caller passed) when it is on
-   * buildnebula.com (or a subdomain), else the default origin.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-soundryx` does: the URL is
-   * checked by `pinUrlToHosts` and the origin is read from the checked URL
-   * with the WHATWG parser, never sliced off the raw text by a regex (which
-   * kept `https://buildnebula.com@10.0.0.5:8080` as an "origin"). An
-   * off-domain, internal or malformed `companyUrl` is ignored, not fatal.
-   * `http:` is upgraded.
-   */
-  private origin(companyUrl?: string): string {
-    const requested = this.normalize(companyUrl);
-    if (!requested) return BUILDNEBULA_ORIGIN;
-    const pinned = pinUrlToHosts(requested, BUILDNEBULA_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `Nebula: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${BUILDNEBULA_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return BUILDNEBULA_ORIGIN;
-    }
-    return new URL(pinned).origin;
   }
 
   private applyInput(jobs: JobPostDto[], input: ScraperInputDto): JobPostDto[] {

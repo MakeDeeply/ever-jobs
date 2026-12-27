@@ -13,8 +13,14 @@ import {
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient, HttpClient } from '@ever-jobs/common';
 import {
+  applyCareersUrlWarning,
+  createHttpClient,
+  HttpClient,
+  resolveCareersUrl,
+} from '@ever-jobs/common';
+import {
+  CASCADE_SPACE_ALLOWED_HOSTS,
   CASCADE_SPACE_APPLY_EMAIL,
   CASCADE_SPACE_CAREERS_URL,
   CASCADE_SPACE_COMPANY_NAME,
@@ -41,8 +47,26 @@ export class CascadeSpaceService implements IScraper {
   private readonly logger = new Logger(CascadeSpaceService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, CASCADE_SPACE_CAREERS_URL, CASCADE_SPACE_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Cascade Space: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Cascade Space: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`CascadeSpace: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
@@ -55,15 +79,16 @@ export class CascadeSpaceService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
       requestTimeout: input.requestTimeout ?? CASCADE_SPACE_DEFAULT_TIMEOUT_SECONDS,
+      allowedRedirectHosts: CASCADE_SPACE_ALLOWED_HOSTS,
     });
 
-    const fetchUrl = input.companyUrl || CASCADE_SPACE_CAREERS_URL;
-    const companyUrl = input.companyUrl || CASCADE_SPACE_CAREERS_URL;
+    const fetchUrl = careersUrl;
+    const companyUrl = careersUrl;
     const origin = new URL(fetchUrl).origin;
     const listingRes = await client.get<string>(fetchUrl);
     const $ = cheerio.load(listingRes.data);

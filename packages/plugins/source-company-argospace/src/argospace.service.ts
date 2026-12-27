@@ -16,12 +16,15 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   createHttpClient,
   markdownConverter,
   parseLocationText,
+  resolveCareersUrl,
   stripParentheticals,
 } from '@ever-jobs/common';
 import {
+  ARGOSPACE_ALLOWED_HOSTS,
   ARGOSPACE_CAREERS_URL,
   ARGOSPACE_COMPANY_NAME,
   ARGOSPACE_DEFAULT_RESULTS,
@@ -52,8 +55,26 @@ export class ArgospaceService implements IScraper {
   private readonly logger = new Logger(ArgospaceService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, ARGOSPACE_CAREERS_URL, ARGOSPACE_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`Argo Space: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`Argo Space: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`Argo Space: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
@@ -66,15 +87,16 @@ export class ArgospaceService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
       requestTimeout: input.requestTimeout ?? ARGOSPACE_DEFAULT_TIMEOUT_SECONDS,
+      allowedRedirectHosts: ARGOSPACE_ALLOWED_HOSTS,
     });
 
-    const fetchUrl = input.companyUrl || ARGOSPACE_CAREERS_URL;
-    const companyUrl = input.companyUrl || ARGOSPACE_ORIGIN;
+    const fetchUrl = careersUrl;
+    const companyUrl = new URL(careersUrl).origin;
     const startRes = await client.get<string>(fetchUrl);
     const $ = cheerio.load(startRes.data);
     const refs = this.parseCareersList($, fetchUrl);

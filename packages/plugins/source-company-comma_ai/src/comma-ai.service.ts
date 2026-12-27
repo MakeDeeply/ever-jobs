@@ -10,10 +10,11 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   createHttpClient,
-  describeUrlForLog,
   parseLocationText,
   pinUrlToHosts,
+  resolveCareersUrl,
 } from '@ever-jobs/common';
 import {
   COMMA_AI_ALLOWED_HOSTS,
@@ -41,8 +42,26 @@ export class CommaAiService implements IScraper {
   private readonly logger = new Logger(CommaAiService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, COMMA_AI_CAREERS_URL, COMMA_AI_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`comma.ai: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`comma.ai: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       if (jobs.length === 0) {
         return new JobResponseDto(
           [],
@@ -59,7 +78,7 @@ export class CommaAiService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -68,7 +87,6 @@ export class CommaAiService implements IScraper {
       allowedRedirectHosts: COMMA_AI_ALLOWED_HOSTS,
     });
 
-    const careersUrl = this.careersUrl(input);
     const shellRes = await client.get<string>(careersUrl);
     const nodePaths = this.chunkPaths(String(shellRes.data ?? ''));
     const seen = new Set<string>(nodePaths);
@@ -112,28 +130,6 @@ export class CommaAiService implements IScraper {
     return [];
   }
 
-  /**
-   * The careers page to fetch: the caller's `companyUrl` when it is on
-   * comma.ai (or a subdomain), otherwise this plugin's board.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-soundryx` does: a company
-   * plugin scrapes one company, so an off-domain, internal or malformed
-   * `companyUrl` is a mistake or an attempt to aim our HTTP client elsewhere.
-   * Neither deserves a failed scrape — ignore it and say so. `http:` is
-   * upgraded.
-   */
-  private careersUrl(input: ScraperInputDto): string {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return COMMA_AI_CAREERS_URL;
-    const pinned = pinUrlToHosts(requested, COMMA_AI_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `comma.ai: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${COMMA_AI_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return COMMA_AI_CAREERS_URL;
-    }
-    return pinned;
-  }
 
   /**
    * `https://comma.ai{chunkPath}` when the path read off the careers page is

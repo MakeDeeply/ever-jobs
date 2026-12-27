@@ -11,11 +11,13 @@ import {
   Site,
 } from '@ever-jobs/models';
 import {
+  applyCareersUrlWarning,
   createHttpClient,
   describeUrlForLog,
   extractJobType,
   parseLocationText,
   pinUrlToHosts,
+  resolveCareersUrl,
 } from '@ever-jobs/common';
 import {
   FOUR_EARTH_TECH_ALLOWED_HOSTS,
@@ -61,8 +63,26 @@ export class FourEarthTechService implements IScraper {
   private readonly logger = new Logger(FourEarthTechService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, FOUR_EARTH_TECH_CAREERS_URL, FOUR_EARTH_TECH_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`4Earth: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`4Earth: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const crawl = await this.fetchJobs(input);
+      const crawl = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(crawl.jobs, input);
       const diagnostics = this.crawlDiagnostics(crawl, out);
       this.logger.log(`4Earth: scraped ${out.length} jobs`);
@@ -96,7 +116,7 @@ export class FourEarthTechService implements IScraper {
     return undefined;
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<FourEarthCrawlResult> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<FourEarthCrawlResult> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -105,7 +125,6 @@ export class FourEarthTechService implements IScraper {
       allowedRedirectHosts: FOUR_EARTH_TECH_ALLOWED_HOSTS,
     });
 
-    const careersUrl = this.careersUrl(input);
     const shellRes = await client.get<string>(careersUrl);
     const shellHtml = String(shellRes.data ?? '');
 
@@ -228,27 +247,6 @@ export class FourEarthTechService implements IScraper {
     return { jobs, issues, failureReason, expectedCount };
   }
 
-  /**
-   * The careers page to fetch: the caller's `companyUrl` when it is on
-   * 4earth.tech (or a subdomain), otherwise this plugin's board.
-   *
-   * Pin-or-ignore (Spec 1689), as `source-company-rdw` does: a company plugin
-   * scrapes one company, so an off-domain, internal or malformed `companyUrl`
-   * is a mistake or an attempt to aim our HTTP client elsewhere. Neither
-   * deserves a failed scrape — ignore it and say so. `http:` is upgraded.
-   */
-  private careersUrl(input: ScraperInputDto): string {
-    const requested = this.normalize(input.companyUrl);
-    if (!requested) return FOUR_EARTH_TECH_CAREERS_URL;
-    const pinned = pinUrlToHosts(requested, FOUR_EARTH_TECH_ALLOWED_HOSTS, { upgradeHttp: true });
-    if (!pinned) {
-      this.logger.debug(
-        `4Earth: ignoring companyUrl on host \`${describeUrlForLog(requested)}\` - not an https URL on ${FOUR_EARTH_TECH_ALLOWED_HOSTS.join(', ')}`,
-      );
-      return FOUR_EARTH_TECH_CAREERS_URL;
-    }
-    return pinned;
-  }
 
   /** Distinct `/careers/<slug>` public detail links referenced by the careers HTML. */
   private extractDetailLinks(shellHtml: string, baseUrl: string): Map<string, string> {

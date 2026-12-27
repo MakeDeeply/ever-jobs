@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-12-27 — Spec 5180: Shared `resolveCareersUrl` & `applyCareersUrlWarning` across 32 company plugins
+
+**Change:**
+- Added `describeUrlHostPathForLog`, `resolveCareersUrl`, and `applyCareersUrlWarning` in `packages/common/src/utils/url-guard.ts` built on `pinUrlToHosts`:
+  - Omitted/empty `companyUrl`, bare domain, or root homepage `/` (no query) on any allowed host resolves to `canonicalUrl` with no warning.
+  - Explicit non-root path or query matching `canonicalUrl` (ignoring `http:`/`https:`, `www.`, trailing `/`, and `#fragment`) resolves to `canonicalUrl` with no warning.
+  - Explicit non-root path or query differing from `canonicalUrl` fetches the caller's URL (upgraded to `https:`) and attaches a warning (`ok` on jobs, `empty` on zero jobs without diagnostics, or appended to existing diagnostics) naming only the redacted `host/path` (never credentials or query) and canonical URL.
+  - Malformed, non-http(s), internal/private, credential-bearing, or off-domain `companyUrl` returns `ScrapeDiagnostics('bad_input', ...)` with zero HTTP requests (superseding Spec 1689's silent fallback, including in multi-source searches).
+- Updated `JobsService.scrapeOne` (`apps/api/src/jobs/jobs.service.ts`) so a response with jobs and `diagnostics.reason === 'ok'` records Prometheus `status: 'success'` instead of `'partial'`, with a unit test in `apps/api/src/jobs/__tests__/jobs.service.spec.ts`.
+- Migrated all 32 in-scope `source-company-*` plugins (20 previously pinned + 12 previously unpinned, adding `allowedRedirectHosts` to all 12 unpinned plugins; fixed-endpoint plugins `buildnebula`, `minervahumanoids`, and `hlaboratories` compare against their careers page while keeping their endpoint fetch; `rdw`, `trossenrobotics`, and `stratolaunch` deliberately excluded).
+- Added unit tests in `packages/common/__tests__/url-guard.spec.ts` and updated unit specs across all 32 plugins.
+
+**Files:** `.specify/specs/5180-company-careers-url-resolution/{spec,plan,tasks}.md`, `packages/common/src/utils/url-guard.ts`, `packages/common/__tests__/url-guard.spec.ts`, `apps/api/src/jobs/jobs.service.ts`, `apps/api/src/jobs/__tests__/jobs.service.spec.ts`, 32 `packages/plugins/source-company-*` services & unit specs, `docs/index.md`, `docs/log.md`.
+
 ## 2026-12-26 — Spec 5179: `source-company-naviermaritime` company plugin
 
 **Change:**

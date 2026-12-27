@@ -6,6 +6,7 @@ import { SyncereService } from '../src/syncere.service';
 import syncereSearchIndexFixture from './fixtures/syncere-search-index.json';
 
 jest.mock('@ever-jobs/common', () => ({
+  ...jest.requireActual('@ever-jobs/common'),
   createHttpClient: jest.fn(),
 }));
 
@@ -177,7 +178,7 @@ describe('SyncereService', () => {
   });
 
   it('uses companyUrl when provided and passes it through to job output', async () => {
-    const customUrl = 'https://example.com/careers';
+    const customUrl = 'https://syncere.com/open-roles';
     mockResponses(startHtmlFixture, syncereSearchIndexFixture);
 
     const response = await service.scrape(
@@ -186,5 +187,17 @@ describe('SyncereService', () => {
 
     expect(getMock).toHaveBeenNthCalledWith(1, customUrl);
     expect(response.jobs[0].companyUrl).toBe(customUrl);
+  });
+
+  it('rejects an off-domain companyUrl with bad_input without making HTTP requests (Spec 5180)', async () => {
+    const response = await service.scrape(
+      new ScraperInputDto({ companyUrl: 'https://evil.example/careers?token=secret', resultsWanted: 999 }),
+    );
+
+    expect(getMock).not.toHaveBeenCalled();
+    expect(response.jobs).toEqual([]);
+    expect(response.diagnostics?.reason).toBe('bad_input');
+    expect(response.diagnostics?.detail).toContain('evil.example/careers');
+    expect(response.diagnostics?.detail).not.toContain('secret');
   });
 });

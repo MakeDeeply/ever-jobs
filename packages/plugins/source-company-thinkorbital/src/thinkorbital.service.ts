@@ -13,8 +13,16 @@ import {
   ScraperInputDto,
   Site,
 } from '@ever-jobs/models';
-import { createHttpClient, markdownConverter, normalizeUsState, parseLocationText } from '@ever-jobs/common';
 import {
+  applyCareersUrlWarning,
+  createHttpClient,
+  markdownConverter,
+  normalizeUsState,
+  parseLocationText,
+  resolveCareersUrl,
+} from '@ever-jobs/common';
+import {
+  THINKORBITAL_ALLOWED_HOSTS,
   THINKORBITAL_CAREERS_URL,
   THINKORBITAL_COMPANY_NAME,
   THINKORBITAL_DEFAULT_RESULTS,
@@ -44,8 +52,26 @@ export class ThinkorbitalService implements IScraper {
   private readonly logger = new Logger(ThinkorbitalService.name);
 
   async scrape(input: ScraperInputDto): Promise<JobResponseDto> {
+    const resolved = resolveCareersUrl(input.companyUrl, THINKORBITAL_CAREERS_URL, THINKORBITAL_ALLOWED_HOSTS);
+    if (!resolved.ok) {
+      this.logger.warn(`ThinkOrbital: ${resolved.diagnostics.detail}`);
+      return new JobResponseDto([], resolved.diagnostics);
+    }
+    if (resolved.warning) {
+      this.logger.warn(`ThinkOrbital: ${resolved.warning}`);
+    }
+    return applyCareersUrlWarning(
+      await this.scrapeResolved(input, resolved.url),
+      resolved.warning,
+    );
+  }
+
+  private async scrapeResolved(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input);
+      const jobs = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`ThinkOrbital: scraped ${out.length} jobs`);
       return new JobResponseDto(out);
@@ -58,14 +84,15 @@ export class ThinkorbitalService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto): Promise<JobPostDto[]> {
+  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
       requestTimeout: input.requestTimeout ?? THINKORBITAL_DEFAULT_TIMEOUT_SECONDS,
+      allowedRedirectHosts: THINKORBITAL_ALLOWED_HOSTS,
     });
 
-    const companyUrl = input.companyUrl || THINKORBITAL_CAREERS_URL;
+    const companyUrl = careersUrl;
     const res = await client.get<string>(companyUrl);
     const $ = cheerio.load(res.data);
     return this.parsePage($, companyUrl);

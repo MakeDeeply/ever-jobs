@@ -208,14 +208,14 @@ describe('PulsespaceService', () => {
         `<main>${hrefs.map((h) => `<a href="${h}">role</a>`).join('')}</main>`;
 
       it('opens an on-domain companyUrl and reports its origin', async () => {
-        const fetchHtml = mockPages({ 'https://www.pulsespace.com/careers': careersFixture });
+        const fetchHtml = mockPages({ 'https://pulsespace.com/careers': careersFixture });
         const response = await service.scrape(
           new ScraperInputDto({ companyUrl: 'https://www.pulsespace.com/careers' }),
         );
-        expect(fetchHtml.mock.calls[0][0]).toBe('https://www.pulsespace.com/careers');
-        expect(response.jobs[0].companyUrl).toBe('https://www.pulsespace.com');
+        expect(fetchHtml.mock.calls[0][0]).toBe('https://pulsespace.com/careers');
+        expect(response.jobs[0].companyUrl).toBe('https://pulsespace.com');
         expect(response.jobs[0].jobUrl).toBe(
-          'https://www.pulsespace.com/careers/principal-controls-engineering-architect',
+          'https://pulsespace.com/careers/principal-controls-engineering-architect',
         );
       });
 
@@ -228,12 +228,9 @@ describe('PulsespaceService', () => {
       ])('never opens a %s companyUrl in the browser', async (_label, companyUrl) => {
         const fetchHtml = mockPages();
         const response = await service.scrape(new ScraperInputDto({ companyUrl }));
-        const opened = fetchHtml.mock.calls.map((call) => call[0] as string);
-        expect(opened[0]).toBe(LIST_URL);
-        for (const url of opened) {
-          expect(new URL(url).hostname).toBe('pulsespace.com');
-        }
-        expect(response.jobs).toHaveLength(1);
+        expect(fetchHtml).not.toHaveBeenCalled();
+        expect(response.jobs).toEqual([]);
+        expect(response.diagnostics?.reason).toBe('bad_input');
       });
 
       it('follows same-origin detail links only', async () => {
@@ -404,33 +401,27 @@ describe('PulsespaceService', () => {
 
     it('uses an on-domain companyUrl for the initial request and resolves bundle links against it', async () => {
       const customUrl = 'https://www.pulsespace.com/careers';
-      mockBundleFetches(customUrl);
+      mockBundleFetches('https://pulsespace.com/careers');
 
       const response = await service.scrape(
         new ScraperInputDto({ companyUrl: customUrl, resultsWanted: 999 }),
       );
 
-      expect(getMock).toHaveBeenCalledWith(customUrl);
-      expect(getMock).toHaveBeenCalledWith('https://www.pulsespace.com/assets/index-COHmS8Cs.js');
-      expect(response.jobs[0].companyUrl).toBe(customUrl);
+      expect(getMock).toHaveBeenCalledWith('https://pulsespace.com/careers');
+      expect(getMock).toHaveBeenCalledWith('https://pulsespace.com/assets/index-COHmS8Cs.js');
+      expect(response.jobs[0].companyUrl).toBe('https://pulsespace.com/careers');
       expect(response.jobs[0].jobUrl).toBe(
-        'https://www.pulsespace.com/careers/principal-avionics-architect',
+        'https://pulsespace.com/careers/principal-avionics-architect',
       );
     });
 
-    it('ignores an off-domain companyUrl and reads the default board', async () => {
-      mockBundleFetches();
-
+    it('rejects an off-domain companyUrl with bad_input without fetching', async () => {
       const response = await service.scrape(
-        new ScraperInputDto({ companyUrl: 'https://example.com/careers', resultsWanted: 999 }),
+        new ScraperInputDto({ companyUrl: 'https://evil.example/careers', resultsWanted: 999 }),
       );
-
-      expect(getMock.mock.calls.map((call) => call[0])).toEqual([
-        LIST_URL,
-        'https://pulsespace.com/assets/index-COHmS8Cs.js',
-      ]);
-      expect(response.jobs).toHaveLength(5);
-      expect(response.jobs[0].companyUrl).toBe('https://pulsespace.com');
+      expect(getMock).not.toHaveBeenCalled();
+      expect(response.jobs).toEqual([]);
+      expect(response.diagnostics?.reason).toBe('bad_input');
     });
 
     it('does not fetch a bundle script hosted off pulsespace.com', async () => {
@@ -477,16 +468,19 @@ describe('PulsespaceService', () => {
       );
     });
 
-    it('logs only the host of a refused companyUrl, never its credentials or query', () => {
-      const debug = jest
-        .spyOn((service as any).logger, 'debug')
+    it('logs only the host and path of a refused companyUrl, never its credentials or query', async () => {
+      const warn = jest
+        .spyOn((service as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn')
         .mockImplementation(() => undefined);
-      (service as any).pinnedCompanyUrl(
+      const res = await service.scrape(
         new ScraperInputDto({ companyUrl: 'https://user:s3cret@evil.example/x?token=t0k' }),
       );
-      const logged = debug.mock.calls.map((call) => String(call[0])).join('\n');
-      expect(logged).toContain('evil.example');
+      const logged = warn.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(res.diagnostics?.reason).toBe('bad_input');
+      expect(logged).toContain('evil.example/x');
       expect(logged).not.toMatch(/s3cret|t0k|user:/);
+      expect(res.diagnostics?.detail).not.toMatch(/s3cret|t0k|user:/);
+      warn.mockRestore();
     });
 
     it('reports a failed HTTP fetch as a diagnostic', async () => {
