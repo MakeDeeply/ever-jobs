@@ -12,6 +12,7 @@ import {
 import {
   applyCareersUrlWarning,
   createHttpClient,
+  describeUrlHostPathForLog,
   DetailFetchTracker,
   htmlToPlainText,
   parseLocationText,
@@ -113,7 +114,7 @@ export class SoundryxService implements IScraper {
         detailTracker.recordSuccess();
       } catch (error: unknown) {
         detailTracker.recordError(error, ref.url);
-        this.logger.warn(`Soundryx detail fetch failed for ${ref.url}`);
+        this.logger.warn(`Soundryx detail fetch failed for ${describeUrlHostPathForLog(ref.url)}`);
         continue;
       }
       const job = this.parseDetail(cheerio.load(String(res.data ?? '')), ref);
