@@ -1567,6 +1567,34 @@ describe('JobsService', () => {
       );
     });
 
+    it('stops a multi-location search after a detail-page 429 even when jobs were returned (Spec 5181)', async () => {
+      const { DetailFetchTracker } = await import('@ever-jobs/common');
+      const tracker = new DetailFetchTracker();
+      tracker.recordSuccess();
+      tracker.recordError(
+        Object.assign(new Error('Too Many Requests'), { response: { status: 429 } }),
+        'https://example.com/careers/role-2',
+      );
+      const diag = tracker.toDiagnostics(1);
+
+      const scrape = jest.fn().mockResolvedValue(
+        new JobResponseDto([new JobPostDto({ id: 'j1', title: 'Engineer', jobUrl: 'https://example.com/careers/role-1' })], diag),
+      );
+      const service = createService([[Site.LINKEDIN, { scrape }]]);
+
+      const { jobs, perSource } = await service.searchJobsWithDiagnostics(
+        new ScraperInputDto({
+          siteType: [Site.LINKEDIN],
+          locations: ['Seattle, WA', 'Austin, TX'],
+        }),
+      );
+
+      expect(scrape).toHaveBeenCalledTimes(1);
+      expect(jobs).toHaveLength(1);
+      expect(perSource[0].reason).toBe('partial');
+      expect(perSource[0].detail).toContain('429');
+    });
+
     describe('raw HTTP capture — Spec 5161', () => {
       const rawEntry = (url: string): RawHttpEntry => ({
         seq: 0,

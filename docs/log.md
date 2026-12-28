@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-28 — Spec 5181: Shared `DetailFetchTracker` diagnostics across 11 custom company plugins
+
+**Change:**
+- Added `DetailFetchTracker`, `httpStatusOf`, `isGoneHttpError`, and `isRefusalOr503Error` in `packages/common/src/utils/detail-fetch-tracker.ts` (exported via `packages/common/src/utils/index.ts`):
+  - Counts only HTTP detail requests actually made (`hyl_io` and `vightaero` openings without a `detailUrl` are not counted).
+  - Classifies HTTP `404`/`410` strictly by `response.status` as `gone` (not `failed`), so isolated stale links do not cause `'partial'`.
+  - Selects the reported error via `preferRefusalError` from `@ever-jobs/models` so a later 429/503/401/403/407/challenge/`rate_limited`/`blocked` supersedes an earlier 502 or timeout.
+  - Evaluates `producedJobs` before `applyInput` filters and follows the 6-row decision table (refusal/503 → classified reason even with jobs; non-refusal failure + jobs → `'partial'`; failure + 0 jobs → classified error; all gone + jobs → `'partial'`; all gone + 0 jobs → `'fetch_error'`; otherwise `undefined`).
+  - Formats `<failed>/<attempted>` (plus `<gone> gone` if any) and reason first, sanitizes error text with `sanitizeErrorText` and detail URLs with `describeUrlHostPathForLog`, and caps `detail` at 300 characters.
+- Rolled out across 11 custom company plugins:
+  - 6 listing + optional detail enrichment: `avalanchefusion`, `flymotionus`, `framework_co`, `hyl_io`, `reelementtech`, `vightaero`.
+  - 4 detail-required (preserving drop-on-rejection behavior): `cascade_space`, `gengalactic`, `soundryx`, `wercomfg`.
+  - 1 probe-based (`comma_ai`): jobs found → no diagnostic even if earlier probes failed; 0 jobs + any probe failure (including 404) → classified error; 0 jobs + no failures → `'empty'`.
+- Added unit tests in `packages/common/__tests__/detail-fetch-tracker.spec.ts`, updated `wercomfg`'s `"tolerates a detail fetch failure"` to expect `'partial'`, added detail-fetch diagnostic tests across all 11 plugins, and added a `JobsService` multi-location test verifying a detail-page 429 stops subsequent locations even when jobs were returned.
+
+**Files:** `.specify/specs/5181-company-detail-fetch-diagnostics/{spec,plan,tasks}.md`, `packages/common/src/utils/detail-fetch-tracker.ts`, `packages/common/src/utils/index.ts`, `packages/common/__tests__/detail-fetch-tracker.spec.ts`, `apps/api/src/jobs/__tests__/jobs.service.spec.ts`, 11 `packages/plugins/source-company-*` services & unit specs, `docs/index.md`, `docs/log.md`.
+
 ## 2026-12-27 — Spec 5180: Shared `resolveCareersUrl` & `applyCareersUrlWarning` across 32 company plugins
 
 **Change:**

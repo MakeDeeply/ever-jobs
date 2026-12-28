@@ -209,4 +209,17 @@ describe('CascadeSpaceService', () => {
     expect(response.diagnostics?.detail).toContain('evil.example/careers');
     expect(response.diagnostics?.detail).not.toContain('secret');
   });
+
+  it('reports classified error when every detail fetch fails (Spec 5181)', async () => {
+    const err502 = Object.assign(new Error('Bad Gateway'), { response: { status: 502 } });
+    getMock.mockImplementation((url: string) => {
+      if (url === 'https://cascade.space/careers/') return Promise.resolve({ data: careersFixture });
+      return Promise.reject(err502);
+    });
+
+    const response = await service.scrape(new ScraperInputDto({ resultsWanted: 999 }));
+    expect(response.jobs).toEqual([]);
+    expect(response.diagnostics?.reason).toBe('fetch_error');
+    expect(response.diagnostics?.detail).toContain('1/1 detail fetches failed');
+  });
 });

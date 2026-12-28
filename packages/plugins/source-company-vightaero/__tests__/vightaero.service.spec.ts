@@ -142,7 +142,7 @@ describe('VightaeroService (Spec 5066 — hand-coded static two-step careers)', 
     seams.fetchDetailHtml = async () => {
       throw new Error('boom');
     };
-    const { jobs } = await svc.scrape(new ScraperInputDto());
+    const { jobs, diagnostics } = await svc.scrape(new ScraperInputDto());
     const byId = new Map(jobs.map((j) => [j.id, j]));
 
     expect(jobs.length).toBe(4);
@@ -155,6 +155,9 @@ describe('VightaeroService (Spec 5066 — hand-coded static two-step careers)', 
     expect(gnc?.jobUrl).toBe('https://vightaero.com/join-us/gnc/');
     // ... but the full JD (detail-only) falls away to the card copy
     expect(gnc?.description).toMatch(/controls, simulation/i);
+    // Only the 3 roles with detail URLs were requested (generalist has no detailUrl).
+    expect(diagnostics?.reason).toBe('partial');
+    expect(diagnostics?.detail).toContain('3/3 detail fetches failed');
   });
 
   it('applies searchTerm / offset / resultsWanted filters', async () => {

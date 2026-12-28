@@ -10,6 +10,7 @@ export * from './site-from-domain';
 export * from './site-from-url';
 export * from './job-post-normalize';
 export * from './url-guard';
+export * from './detail-fetch-tracker';
 export * from './public-url';
 export * from './job-url-dedup';
 export * from './csv';

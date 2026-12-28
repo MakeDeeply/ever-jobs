@@ -16,6 +16,7 @@ import {
 import {
   applyCareersUrlWarning,
   createHttpClient,
+  DetailFetchTracker,
   HttpClient,
   resolveCareersUrl,
 } from '@ever-jobs/common';
@@ -66,10 +67,10 @@ export class CascadeSpaceService implements IScraper {
     careersUrl: string,
   ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input, careersUrl);
+      const { jobs, diagnostics } = await this.fetchJobs(input, careersUrl);
       const out = this.applyInput(jobs, input);
       this.logger.log(`CascadeSpace: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return new JobResponseDto(out, diagnostics);
     } catch (error: unknown) {
       const diagnostics = classifyScrapeError(error);
       this.logger.error(
@@ -79,7 +80,10 @@ export class CascadeSpaceService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
+  private async fetchJobs(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<{ jobs: JobPostDto[]; diagnostics?: ReturnType<DetailFetchTracker['toDiagnostics']> }> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -94,22 +98,29 @@ export class CascadeSpaceService implements IScraper {
     const $ = cheerio.load(listingRes.data);
     const listings = this.parseListings($);
 
+    const detailTracker = new DetailFetchTracker();
     const jobs: JobPostDto[] = [];
     for (let i = 0; i < listings.length; i += CASCADE_SPACE_DETAIL_CONCURRENCY) {
       const batch = listings.slice(i, i + CASCADE_SPACE_DETAIL_CONCURRENCY);
       const settled = await Promise.allSettled(
         batch.map((record) => this.fetchDetail(client, record, origin, companyUrl)),
       );
-      for (const result of settled) {
-        if (result.status === 'fulfilled' && result.value) {
-          jobs.push(result.value);
-        } else if (result.status === 'rejected') {
+      for (let j = 0; j < settled.length; j += 1) {
+        const result = settled[j];
+        const detailUrl = new URL(batch[j].href, origin).toString();
+        if (result.status === 'fulfilled') {
+          detailTracker.recordSuccess();
+          if (result.value) {
+            jobs.push(result.value);
+          }
+        } else {
+          detailTracker.recordError(result.reason, detailUrl);
           this.logger.warn(`CascadeSpace detail fetch failed: ${this.errorLabel(result.reason)}`);
         }
       }
     }
 
-    return jobs;
+    return { jobs, diagnostics: detailTracker.toDiagnostics(jobs.length) };
   }
 
   private parseListings($: cheerio.CheerioAPI): ListingRecord[] {

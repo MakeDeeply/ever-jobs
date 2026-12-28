@@ -221,6 +221,38 @@ describe('SoundryxService', () => {
       expectLinearGrowth(nasty, strip, { n: 1000 });
     });
   });
+
+  describe('detail fetch diagnostics (Spec 5181)', () => {
+    it('reports partial diagnostics when one detail fetch fails', async () => {
+      getMock.mockReset();
+      getMock.mockImplementation((url: string) => {
+        if (url === 'https://soundryx.com/careers/') return Promise.resolve({ data: careersHtml });
+        if (url.includes('00002-founding-audio-ml-engineer')) {
+          return Promise.reject(Object.assign(new Error('Bad Gateway'), { response: { status: 502 } }));
+        }
+        return Promise.resolve({ data: jobPages[url] });
+      });
+
+      const res = await service.scrape(new ScraperInputDto({ resultsWanted: 99 }));
+      expect(res.jobs).toHaveLength(2);
+      expect(res.diagnostics?.reason).toBe('partial');
+      expect(res.diagnostics?.detail).toContain('1/3 detail fetches failed');
+    });
+
+    it('reports classified error when every detail fetch fails', async () => {
+      getMock.mockReset();
+      const timeoutErr = Object.assign(new Error('timeout exceeded'), { code: 'ECONNABORTED' });
+      getMock.mockImplementation((url: string) => {
+        if (url === 'https://soundryx.com/careers/') return Promise.resolve({ data: careersHtml });
+        return Promise.reject(timeoutErr);
+      });
+
+      const res = await service.scrape(new ScraperInputDto({ resultsWanted: 99 }));
+      expect(res.jobs).toEqual([]);
+      expect(res.diagnostics?.reason).toBe('timeout');
+      expect(res.diagnostics?.detail).toContain('3/3 detail fetches failed');
+    });
+  });
 });
 
 describe('SoundryxService companyUrl hygiene (Spec 1689)', () => {

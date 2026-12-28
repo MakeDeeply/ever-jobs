@@ -13,6 +13,7 @@ import { classifyScrapeError,
 } from '@ever-jobs/models';
 import {
   createHttpClient,
+  DetailFetchTracker,
   markdownConverter,
   parseLocationList,
   salaryToCompensation,
@@ -55,6 +56,7 @@ export class FrameworkCoService implements IScraper {
         return new JobResponseDto([]);
       }
 
+      const detailTracker = new DetailFetchTracker();
       const settled = await Promise.allSettled(
         openings.map(async (opening) => {
           let detail: FrameworkCoDetail = {
@@ -65,8 +67,10 @@ export class FrameworkCoService implements IScraper {
           };
           try {
             const html = await this.fetchDetailHtml(client, opening.detailUrl);
+            detailTracker.recordSuccess();
             detail = this.parseDetail(html);
           } catch (error: unknown) {
+            detailTracker.recordError(error, opening.detailUrl);
             this.logger.warn(
               `Framework: detail fetch failed for ${opening.detailUrl} (${this.errorLabel(error)})`,
             );
@@ -82,9 +86,10 @@ export class FrameworkCoService implements IScraper {
         )
         .map((s) => s.value);
 
+      const detailDiagnostics = detailTracker.toDiagnostics(jobs.length);
       const out = this.applyInput(jobs, input);
       this.logger.log(`Framework: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return new JobResponseDto(out, detailDiagnostics);
     } catch (error: unknown) {
       this.logger.error(`Framework scrape failed (${this.errorLabel(error)})`);
       return new JobResponseDto([], classifyScrapeError(error));

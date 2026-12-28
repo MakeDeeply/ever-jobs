@@ -108,7 +108,38 @@ describe('WercoMfgService', () => {
     });
     const res = await service.scrape(new ScraperInputDto({ resultsWanted: 9999 }));
     expect(res.jobs).toHaveLength(10);
-    expect(res.diagnostics).toBeUndefined();
+    expect(res.diagnostics?.reason).toBe('partial');
+    expect(res.diagnostics?.detail).toContain('1/11 detail fetches failed');
+  });
+
+  it('keeps partial diagnostics when jobs were produced but all filtered out (Spec 5181)', async () => {
+    const details = { ...ALL_DETAILS };
+    delete (details as Record<string, string>)['sandblaster'];
+    getMock.mockImplementation((url: string) => {
+      if (url.includes('sandblaster')) return Promise.reject(new Error('socket hangup'));
+      if (url.includes('/careers/')) {
+        const slug = url.split('/careers/')[1]?.replace(/\/+$/, '');
+        return Promise.resolve({ data: (details as Record<string, string>)[slug] });
+      }
+      return Promise.resolve({ data: indexHtml });
+    });
+    const res = await service.scrape(
+      new ScraperInputDto({ searchTerm: 'definitely-no-such-role', resultsWanted: 9999 }),
+    );
+    expect(res.jobs).toHaveLength(0);
+    expect(res.diagnostics?.reason).toBe('partial');
+  });
+
+  it('returns fetch_error (not not_found) when every detail page returns 404 (Spec 5181)', async () => {
+    const err404 = Object.assign(new Error('Not Found'), { response: { status: 404 } });
+    getMock.mockImplementation((url: string) => {
+      if (url.includes('/careers/')) return Promise.reject(err404);
+      return Promise.resolve({ data: indexHtml });
+    });
+    const res = await service.scrape(new ScraperInputDto({ resultsWanted: 9999 }));
+    expect(res.jobs).toHaveLength(0);
+    expect(res.diagnostics?.reason).toBe('fetch_error');
+    expect(res.diagnostics?.detail).toContain('11/11 detail fetches gone (404/410)');
   });
 
   it('returns empty diagnostics when the index has no detail links', async () => {
