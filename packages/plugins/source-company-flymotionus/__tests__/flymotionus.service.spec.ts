@@ -107,7 +107,7 @@ describe('FlymotionusService', () => {
     seams.fetchDetailHtml = async () => {
       throw new Error('boom');
     };
-    const { jobs } = await svc.scrape(new ScraperInputDto());
+    const { jobs, diagnostics } = await svc.scrape(new ScraperInputDto());
 
     // role still emits from the listing alone, with a null description
     expect(jobs.length).toBe(1);
@@ -115,6 +115,8 @@ describe('FlymotionusService', () => {
     expect(jobs[0].location?.displayLocation()).toBe('Tampa, FL');
     expect(jobs[0].employmentType).toBe('Full-time');
     expect(jobs[0].title).toBe('Event Coordinator');
+    expect(diagnostics?.reason).toBe('partial');
+    expect(diagnostics?.detail).toContain('1/1 detail fetches failed');
   });
 
   it('applies searchTerm / resultsWanted filters', async () => {

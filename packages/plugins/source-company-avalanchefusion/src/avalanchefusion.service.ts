@@ -13,6 +13,7 @@ import { classifyScrapeError,
 } from '@ever-jobs/models';
 import {
   createHttpClient,
+  DetailFetchTracker,
   markdownConverter,
   parseLocationList,
   salaryToCompensation,
@@ -59,6 +60,7 @@ export class AvalanchefusionService implements IScraper {
         return new JobResponseDto([]);
       }
 
+      const detailTracker = new DetailFetchTracker();
       const settled = await Promise.allSettled(
         openings.map(async (opening) => {
           let detail: AvalanchefusionDetail = {
@@ -69,8 +71,10 @@ export class AvalanchefusionService implements IScraper {
           };
           try {
             const html = await this.fetchDetailHtml(client, opening.jobUrl);
+            detailTracker.recordSuccess();
             detail = this.parseDetail(html);
           } catch (error: unknown) {
+            detailTracker.recordError(error, opening.jobUrl);
             this.logger.warn(
               `Avalanche Energy: detail fetch failed for ${opening.jobUrl} (${this.errorLabel(error)})`,
             );
@@ -86,9 +90,10 @@ export class AvalanchefusionService implements IScraper {
         )
         .map((s) => s.value);
 
+      const detailDiagnostics = detailTracker.toDiagnostics(jobs.length);
       const out = this.applyInput(jobs, input);
       this.logger.log(`Avalanche Energy: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return new JobResponseDto(out, detailDiagnostics);
     } catch (error: unknown) {
       this.logger.error(
         `Avalanche Energy scrape failed (${this.errorLabel(error)})`,

@@ -14,6 +14,7 @@ import {
 import {
   applyCareersUrlWarning,
   createHttpClient,
+  DetailFetchTracker,
   extractJobType,
   extractLdJsonBlocks,
   firstPublicUrl,
@@ -78,16 +79,17 @@ export class WercoMfgService implements IScraper {
     careersUrl: string,
   ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input, careersUrl);
+      const { jobs, diagnostics } = await this.fetchJobs(input, careersUrl);
       if (jobs.length === 0) {
         return new JobResponseDto(
           [],
-          new ScrapeDiagnostics('empty', 'no job postings found on the Werco careers pages'),
+          diagnostics ??
+            new ScrapeDiagnostics('empty', 'no job postings found on the Werco careers pages'),
         );
       }
       const out = this.applyInput(jobs, input);
       this.logger.log(`Werco Manufacturing: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return new JobResponseDto(out, diagnostics);
     } catch (error: unknown) {
       const diagnostics = classifyScrapeError(error);
       this.logger.error(
@@ -97,7 +99,10 @@ export class WercoMfgService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
+  private async fetchJobs(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<{ jobs: JobPostDto[]; diagnostics?: ScrapeDiagnostics }> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -108,14 +113,19 @@ export class WercoMfgService implements IScraper {
 
     const indexRes = await client.get<string>(careersUrl);
     const links = this.collectDetailLinks(cheerio.load(String(indexRes.data ?? '')), careersUrl);
-    if (!links.length) return [];
+    if (!links.length) return { jobs: [] };
 
     // One detail page at a time (CLAUDE.md §6, Spec 1690): a small company
     // site, and a cap above, so no fan-out. A failed page skips that role only.
+    const detailTracker = new DetailFetchTracker();
     const jobs: JobPostDto[] = [];
     for (const link of links) {
-      const res = await client.get<string>(link.url).catch(() => null);
-      if (!res) {
+      let res: { data?: string };
+      try {
+        res = await client.get<string>(link.url);
+        detailTracker.recordSuccess();
+      } catch (error: unknown) {
+        detailTracker.recordError(error, link.url);
         this.logger.warn(`Werco detail fetch failed for ${link.url}`);
         continue;
       }
@@ -124,7 +134,7 @@ export class WercoMfgService implements IScraper {
       const job = this.toJobPost(posting, link, input.descriptionFormat);
       if (job) jobs.push(job);
     }
-    return jobs;
+    return { jobs, diagnostics: detailTracker.toDiagnostics(jobs.length) };
   }
 
 

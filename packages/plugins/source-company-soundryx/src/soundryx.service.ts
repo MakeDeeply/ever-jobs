@@ -12,6 +12,7 @@ import {
 import {
   applyCareersUrlWarning,
   createHttpClient,
+  DetailFetchTracker,
   htmlToPlainText,
   parseLocationText,
   pinUrlToHosts,
@@ -70,16 +71,16 @@ export class SoundryxService implements IScraper {
     careersUrl: string,
   ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input, careersUrl);
+      const { jobs, diagnostics } = await this.fetchJobs(input, careersUrl);
       if (jobs.length === 0) {
         return new JobResponseDto(
           [],
-          new ScrapeDiagnostics('empty', 'no job tiles on the Soundryx careers page'),
+          diagnostics ?? new ScrapeDiagnostics('empty', 'no job tiles on the Soundryx careers page'),
         );
       }
       const out = this.applyInput(jobs, input);
       this.logger.log(`Soundryx: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return new JobResponseDto(out, diagnostics);
     } catch (error: unknown) {
       const diagnostics = classifyScrapeError(error);
       this.logger.error(`Soundryx scrape failed [${diagnostics.reason}]: ${diagnostics.detail}`);
@@ -87,7 +88,10 @@ export class SoundryxService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
+  private async fetchJobs(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<{ jobs: JobPostDto[]; diagnostics?: ScrapeDiagnostics }> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -98,16 +102,24 @@ export class SoundryxService implements IScraper {
 
     const indexRes = await client.get<string>(careersUrl);
     const refs = this.parseIndex(cheerio.load(String(indexRes.data ?? '')), careersUrl);
-    if (refs.length === 0) return [];
+    if (refs.length === 0) return { jobs: [] };
 
+    const detailTracker = new DetailFetchTracker();
     const jobs: JobPostDto[] = [];
     for (const ref of refs) {
-      const res = await client.get<string>(ref.url).catch(() => null);
-      if (!res) continue;
+      let res: { data?: string };
+      try {
+        res = await client.get<string>(ref.url);
+        detailTracker.recordSuccess();
+      } catch (error: unknown) {
+        detailTracker.recordError(error, ref.url);
+        this.logger.warn(`Soundryx detail fetch failed for ${ref.url}`);
+        continue;
+      }
       const job = this.parseDetail(cheerio.load(String(res.data ?? '')), ref);
       if (job) jobs.push(job);
     }
-    return jobs;
+    return { jobs, diagnostics: detailTracker.toDiagnostics(jobs.length) };
   }
 
 

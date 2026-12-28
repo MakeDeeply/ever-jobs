@@ -14,6 +14,7 @@ import { classifyScrapeError,
 } from '@ever-jobs/models';
 import {
   createHttpClient,
+  DetailFetchTracker,
   markdownConverter,
   parseLocationList,
   salaryToCompensation,
@@ -53,6 +54,7 @@ export class FlymotionusService implements IScraper {
         return new JobResponseDto([]);
       }
 
+      const detailTracker = new DetailFetchTracker();
       const settled = await Promise.allSettled(
         openings.map(async (opening) => {
           let detail: FlymotionusDetail = {
@@ -65,8 +67,10 @@ export class FlymotionusService implements IScraper {
           };
           try {
             const html = await this.fetchDetailHtml(client, opening.jobUrl);
+            detailTracker.recordSuccess();
             detail = this.parseDetail(html);
           } catch (error: unknown) {
+            detailTracker.recordError(error, opening.jobUrl);
             this.logger.warn(
               `FLYMOTION: detail fetch failed for ${opening.jobUrl} (${this.errorLabel(error)})`,
             );
@@ -82,9 +86,10 @@ export class FlymotionusService implements IScraper {
         )
         .map((s) => s.value);
 
+      const detailDiagnostics = detailTracker.toDiagnostics(jobs.length);
       const out = this.applyInput(jobs, input);
       this.logger.log(`FLYMOTION: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return new JobResponseDto(out, detailDiagnostics);
     } catch (error: unknown) {
       this.logger.error(`FLYMOTION scrape failed (${this.errorLabel(error)})`);
       return new JobResponseDto([], classifyScrapeError(error));

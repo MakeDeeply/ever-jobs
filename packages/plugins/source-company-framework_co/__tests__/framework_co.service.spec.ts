@@ -132,7 +132,7 @@ describe('FrameworkCoService (Spec 5063 — Framer two-step careers)', () => {
     seams.fetchDetailHtml = async () => {
       throw new Error('boom');
     };
-    const { jobs } = await svc.scrape(new ScraperInputDto());
+    const { jobs, diagnostics } = await svc.scrape(new ScraperInputDto());
 
     expect(jobs.length).toBe(2);
     for (const job of jobs) {
@@ -146,6 +146,8 @@ describe('FrameworkCoService (Spec 5063 — Framer two-step careers)', () => {
     expect(new Set(jobs.map((j) => j.title))).toEqual(
       new Set(['Senior Software Engineer', 'Senior Mechanical Engineer']),
     );
+    expect(diagnostics?.reason).toBe('partial');
+    expect(diagnostics?.detail).toContain('2/2 detail fetches failed');
   });
 
   it('applies searchTerm / offset / resultsWanted filters', async () => {

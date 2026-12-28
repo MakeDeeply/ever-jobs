@@ -261,4 +261,40 @@ describe('CommaAiService', () => {
       expect(res.jobs[0].description).toContain('ok');
     });
   });
+
+  describe('chunk probe diagnostics (Spec 5181)', () => {
+    it('returns no diagnostic when an earlier chunk probe fails but a later chunk yields jobs', async () => {
+      const htmlWithTwoNodes =
+        '<script type="module" src="/_app/immutable/nodes/0.fail.js"></script>' +
+        `<script type="module" src="${CHUNK_PATH}"></script>`;
+      const getMock = jest.fn((url: string) => {
+        if (url === 'https://comma.ai/jobs') return Promise.resolve({ data: htmlWithTwoNodes });
+        if (url === 'https://comma.ai/_app/immutable/nodes/0.fail.js') {
+          return Promise.reject(Object.assign(new Error('Bad Gateway'), { response: { status: 502 } }));
+        }
+        if (url === `https://comma.ai${CHUNK_PATH}`) return Promise.resolve({ data: CHUNK_JS });
+        return Promise.reject(new Error(`unexpected url ${url}`));
+      });
+      createHttpClient.mockReturnValue({ get: getMock, setHeaders: jest.fn() });
+
+      const res = await service.scrape(input);
+      expect(res.jobs.length).toBeGreaterThan(0);
+      expect(res.diagnostics).toBeUndefined();
+    });
+
+    it('returns a classified error when no jobs are found and a chunk probe fails (including 404)', async () => {
+      const htmlWithOneNode = `<script type="module" src="${CHUNK_PATH}"></script>`;
+      const err404 = Object.assign(new Error('Not Found'), { response: { status: 404 } });
+      const getMock = jest.fn((url: string) => {
+        if (url === 'https://comma.ai/jobs') return Promise.resolve({ data: htmlWithOneNode });
+        return Promise.reject(err404);
+      });
+      createHttpClient.mockReturnValue({ get: getMock, setHeaders: jest.fn() });
+
+      const res = await service.scrape(input);
+      expect(res.jobs).toEqual([]);
+      expect(res.diagnostics?.reason).toBe('not_found');
+      expect(res.diagnostics?.detail).toContain('1/1 chunk probes failed');
+    });
+  });
 });

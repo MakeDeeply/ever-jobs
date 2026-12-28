@@ -5,6 +5,8 @@ import {
   IScraper,
   JobPostDto,
   JobResponseDto,
+  preferRefusalError,
+  refusalFromScrapeError,
   ScraperInputDto,
   ScrapeDiagnostics,
   Site,
@@ -12,9 +14,13 @@ import {
 import {
   applyCareersUrlWarning,
   createHttpClient,
+  describeUrlHostPathForLog,
+  DETAIL_FETCH_MAX_DETAIL_CHARS,
+  httpStatusOf,
   parseLocationText,
   pinUrlToHosts,
   resolveCareersUrl,
+  sanitizeErrorText,
 } from '@ever-jobs/common';
 import {
   COMMA_AI_ALLOWED_HOSTS,
@@ -61,11 +67,12 @@ export class CommaAiService implements IScraper {
     careersUrl: string,
   ): Promise<JobResponseDto> {
     try {
-      const jobs = await this.fetchJobs(input, careersUrl);
+      const { jobs, diagnostics } = await this.fetchJobs(input, careersUrl);
       if (jobs.length === 0) {
         return new JobResponseDto(
           [],
-          new ScrapeDiagnostics('empty', 'no job entries found in the comma.ai jobs chunk'),
+          diagnostics ??
+            new ScrapeDiagnostics('empty', 'no job entries found in the comma.ai jobs chunk'),
         );
       }
       const out = this.applyInput(jobs, input);
@@ -78,7 +85,10 @@ export class CommaAiService implements IScraper {
     }
   }
 
-  private async fetchJobs(input: ScraperInputDto, careersUrl: string): Promise<JobPostDto[]> {
+  private async fetchJobs(
+    input: ScraperInputDto,
+    careersUrl: string,
+  ): Promise<{ jobs: JobPostDto[]; diagnostics?: ScrapeDiagnostics }> {
     const client = createHttpClient({
       proxies: input.proxies,
       caCert: input.caCert,
@@ -93,6 +103,21 @@ export class CommaAiService implements IScraper {
     const priorityFollowUps: string[] = [];
     const otherFollowUps: string[] = [];
 
+    let attemptedProbes = 0;
+    let failedProbes = 0;
+    let reportedError: unknown = undefined;
+    let reportedUrl: string | undefined = undefined;
+
+    const recordProbeError = (err: unknown, url: string) => {
+      failedProbes += 1;
+      const prev = reportedError;
+      const chosen = preferRefusalError(prev, err);
+      reportedError = chosen;
+      if (chosen === err && prev !== err) {
+        reportedUrl = url;
+      }
+    };
+
     for (const chunkPath of nodePaths) {
       const chunkUrl = this.chunkUrl(chunkPath);
       if (!chunkUrl) {
@@ -100,10 +125,17 @@ export class CommaAiService implements IScraper {
         this.logger.debug(`comma.ai: skipping node chunk path ${JSON.stringify(chunkPath.slice(0, 200))}`);
         continue;
       }
-      const chunkRes = await client.get<string>(chunkUrl).catch(() => null);
+      attemptedProbes += 1;
+      let chunkRes: { data?: string } | null = null;
+      try {
+        chunkRes = await client.get<string>(chunkUrl);
+      } catch (err: unknown) {
+        recordProbeError(err, chunkUrl);
+        continue;
+      }
       const src = String(chunkRes?.data ?? '');
       const jobs = this.extractJobsFromChunk(src, careersUrl);
-      if (jobs.length) return jobs;
+      if (jobs.length) return { jobs };
 
       const nodePrefix = this.nodePrefix(chunkPath);
       for (const importedPath of this.importedChunkPaths(src)) {
@@ -122,12 +154,41 @@ export class CommaAiService implements IScraper {
     for (const chunkPath of followUps) {
       const chunkUrl = this.chunkUrl(chunkPath);
       if (!chunkUrl) continue;
-      const chunkRes = await client.get<string>(chunkUrl).catch(() => null);
+      attemptedProbes += 1;
+      let chunkRes: { data?: string } | null = null;
+      try {
+        chunkRes = await client.get<string>(chunkUrl);
+      } catch (err: unknown) {
+        recordProbeError(err, chunkUrl);
+        continue;
+      }
       const src = String(chunkRes?.data ?? '');
       const jobs = this.extractJobsFromChunk(src, careersUrl);
-      if (jobs.length) return jobs;
+      if (jobs.length) return { jobs };
     }
-    return [];
+
+    if (failedProbes > 0) {
+      const classified =
+        refusalFromScrapeError(reportedError) ?? classifyScrapeError(reportedError);
+      const status = httpStatusOf(reportedError);
+      const rawDetail = classified.detail
+        ? sanitizeErrorText(classified.detail).replace(/\s+/g, ' ').trim()
+        : '';
+      const detailWithStatus =
+        typeof status === 'number' && !new RegExp(`\\b${status}\\b`).test(rawDetail)
+          ? rawDetail
+            ? `HTTP ${status} (${rawDetail})`
+            : `HTTP ${status}`
+          : rawDetail;
+      const urlSuffix = reportedUrl ? ` (${describeUrlHostPathForLog(reportedUrl)})` : '';
+      const head = `${failedProbes}/${attemptedProbes} chunk probes failed [${classified.reason}]`;
+      const detail = (
+        detailWithStatus ? `${head}: ${detailWithStatus}${urlSuffix}` : `${head}${urlSuffix}`
+      ).slice(0, DETAIL_FETCH_MAX_DETAIL_CHARS);
+      return { jobs: [], diagnostics: new ScrapeDiagnostics(classified.reason, detail) };
+    }
+
+    return { jobs: [] };
   }
 
 

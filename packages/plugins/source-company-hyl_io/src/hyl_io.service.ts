@@ -14,6 +14,7 @@ import { classifyScrapeError,
 } from '@ever-jobs/models';
 import {
   createHttpClient,
+  DetailFetchTracker,
   markdownConverter,
   salaryToCompensation,
 } from '@ever-jobs/common';
@@ -52,6 +53,7 @@ export class HylIoService implements IScraper {
         return new JobResponseDto([]);
       }
 
+      const detailTracker = new DetailFetchTracker();
       const settled = await Promise.allSettled(
         openings.map(async (opening) => {
           let detail: HylIoDetail = {
@@ -68,8 +70,10 @@ export class HylIoService implements IScraper {
                 client,
                 opening.detailUrl,
               );
+              detailTracker.recordSuccess();
               detail = this.parseDetail(html);
             } catch (error: unknown) {
+              detailTracker.recordError(error, opening.detailUrl);
               this.logger.warn(
                 `Hylio: detail fetch failed for ${opening.detailUrl} (${this.errorLabel(error)})`,
               );
@@ -86,9 +90,10 @@ export class HylIoService implements IScraper {
         )
         .map((s) => s.value);
 
+      const detailDiagnostics = detailTracker.toDiagnostics(jobs.length);
       const out = this.applyInput(jobs, input);
       this.logger.log(`Hylio: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return new JobResponseDto(out, detailDiagnostics);
     } catch (error: unknown) {
       this.logger.error(`Hylio scrape failed (${this.errorLabel(error)})`);
       return new JobResponseDto([], classifyScrapeError(error));

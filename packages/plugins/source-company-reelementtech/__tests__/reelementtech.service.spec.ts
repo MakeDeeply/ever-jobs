@@ -98,7 +98,7 @@ describe('ReelementtechService', () => {
     seams.fetchDetailHtml = async () => {
       throw new Error('boom');
     };
-    const { jobs } = await svc.scrape(new ScraperInputDto());
+    const { jobs, diagnostics } = await svc.scrape(new ScraperInputDto());
 
     // roles still emit from the listing alone, with a null description
     expect(jobs.length).toBe(2);
@@ -107,6 +107,8 @@ describe('ReelementtechService', () => {
       expect(job.location?.displayLocation()).toBe('Marion, IN');
       expect(job.title).toBeTruthy();
     }
+    expect(diagnostics?.reason).toBe('partial');
+    expect(diagnostics?.detail).toContain('2/2 detail fetches failed');
   });
 
   it('applies searchTerm / resultsWanted filters', async () => {

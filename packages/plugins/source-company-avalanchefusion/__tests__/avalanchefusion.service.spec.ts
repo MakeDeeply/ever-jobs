@@ -114,7 +114,7 @@ describe('AvalanchefusionService', () => {
 
   it('degrades gracefully when a detail page cannot be fetched (keeps listing fields)', async () => {
     const svc = makeService();
-    const { jobs } = await svc.scrape(new ScraperInputDto());
+    const { jobs, diagnostics } = await svc.scrape(new ScraperInputDto());
 
     // a role without a detail fixture still appears, from listing data alone
     const noDetail = jobs.find((j) => j.title === 'High Voltage Engineer');
@@ -124,6 +124,8 @@ describe('AvalanchefusionService', () => {
     expect(noDetail?.applyUrl).toBeNull();
     // company location default still applies
     expect(noDetail?.location?.displayLocation()).toBe('Seattle, WA');
+    expect(diagnostics?.reason).toBe('partial');
+    expect(diagnostics?.detail).toContain('6/9 detail fetches failed');
   });
 
   it('applies searchTerm and resultsWanted filters', async () => {

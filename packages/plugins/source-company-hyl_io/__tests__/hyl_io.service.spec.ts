@@ -117,7 +117,7 @@ describe('HylIoService', () => {
     seams.fetchDetailHtml = async () => {
       throw new Error('boom');
     };
-    const { jobs } = await svc.scrape(new ScraperInputDto());
+    const { jobs, diagnostics } = await svc.scrape(new ScraperInputDto());
 
     // role still emits from the listing alone, with a null description
     expect(jobs.length).toBe(1);
@@ -125,6 +125,8 @@ describe('HylIoService', () => {
     expect(jobs[0].title).toBe('DRONE TECHNICIAN');
     expect(jobs[0].jobUrl).toBe('https://www.hyl.io/hiring/drone-technician');
     expect(jobs[0].applyUrl).toContain('indeed.com/job/drone-technician');
+    expect(diagnostics?.reason).toBe('partial');
+    expect(diagnostics?.detail).toContain('1/1 detail fetches failed');
   });
 
   it('applies searchTerm / resultsWanted filters', async () => {

@@ -11,6 +11,7 @@ import { classifyScrapeError,
 } from '@ever-jobs/models';
 import {
   createHttpClient,
+  DetailFetchTracker,
   markdownConverter,
   parseLocationList,
 } from '@ever-jobs/common';
@@ -54,6 +55,7 @@ export class ReelementtechService implements IScraper {
         return new JobResponseDto([]);
       }
 
+      const detailTracker = new DetailFetchTracker();
       const settled = await Promise.allSettled(
         openings.map(async (opening) => {
           let detail: ReelementtechDetail = {
@@ -63,8 +65,10 @@ export class ReelementtechService implements IScraper {
           };
           try {
             const html = await this.fetchDetailHtml(client, opening.jobUrl);
+            detailTracker.recordSuccess();
             detail = this.parseDetail(html);
           } catch (error: unknown) {
+            detailTracker.recordError(error, opening.jobUrl);
             this.logger.warn(
               `ReElement Technologies: detail fetch failed for ${opening.jobUrl} (${this.errorLabel(error)})`,
             );
@@ -80,9 +84,10 @@ export class ReelementtechService implements IScraper {
         )
         .map((s) => s.value);
 
+      const detailDiagnostics = detailTracker.toDiagnostics(jobs.length);
       const out = this.applyInput(jobs, input);
       this.logger.log(`ReElement Technologies: scraped ${out.length} jobs`);
-      return new JobResponseDto(out);
+      return new JobResponseDto(out, detailDiagnostics);
     } catch (error: unknown) {
       this.logger.error(
         `ReElement Technologies scrape failed (${this.errorLabel(error)})`,

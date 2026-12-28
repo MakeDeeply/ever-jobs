@@ -215,4 +215,21 @@ describe('GengalacticService', () => {
     expect(response.diagnostics?.detail).toContain('evil.example/careers');
     expect(response.diagnostics?.detail).not.toContain('secret');
   });
+
+  it('reports partial diagnostics when one detail fetch fails (Spec 5181)', async () => {
+    let detailCalls = 0;
+    getMock.mockImplementation((url: string) => {
+      if (url === 'https://gengalactic.com/careers') return Promise.resolve({ data: careersFixture });
+      detailCalls += 1;
+      if (detailCalls === 1) {
+        return Promise.reject(Object.assign(new Error('Bad Gateway'), { response: { status: 502 } }));
+      }
+      return Promise.resolve({ data: detailFixture });
+    });
+
+    const response = await service.scrape(new ScraperInputDto({ resultsWanted: 999 }));
+    expect(response.jobs).toHaveLength(2);
+    expect(response.diagnostics?.reason).toBe('partial');
+    expect(response.diagnostics?.detail).toContain('1/3 detail fetches failed');
+  });
 });
