@@ -104,7 +104,15 @@ export class DetailFetchTracker {
 
     this._failed += 1;
     const prev = this._reportedError;
-    const chosen = preferRefusalError(prev, err);
+    // Prefer a hard refusal (429/401/403/407/challenge/rate_limited/blocked)
+    // over an earlier 503 so multi-location stops still fire when
+    // EVER_JOBS_SEARCH_STOP_ON_503=false.
+    const chosen =
+      prev !== undefined &&
+      refusalFromScrapeError(prev) === null &&
+      refusalFromScrapeError(err) !== null
+        ? err
+        : preferRefusalError(prev, err);
     this._reportedError = chosen;
     if (chosen === err && prev !== err) {
       this._reportedUrl = detailUrl;

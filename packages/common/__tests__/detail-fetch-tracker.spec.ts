@@ -162,6 +162,27 @@ describe('DetailFetchTracker (Spec 5181)', () => {
     expect(diag?.detail).not.toContain('example.com/careers/first');
   });
 
+  it('prefers a later 429 or 403 over an earlier 503 so stopOn503=false still sees the refusal', () => {
+    const t429 = new DetailFetchTracker();
+    t429.recordSuccess();
+    t429.recordError(axiosError(503, 'Service Unavailable'), 'https://example.com/careers/first');
+    t429.recordError(axiosError(429, 'Too Many Requests'), 'https://example.com/careers/second');
+
+    const d429 = t429.toDiagnostics(1);
+    expect(d429?.reason).toBe('fetch_error');
+    expect(d429?.detail).toContain('429');
+    expect(d429?.detail).toContain('example.com/careers/second');
+
+    const t403 = new DetailFetchTracker();
+    t403.recordError(axiosError(503, 'Service Unavailable'), 'https://example.com/careers/first');
+    t403.recordError(axiosError(403, 'Forbidden'), 'https://example.com/careers/second');
+
+    const d403 = t403.toDiagnostics(1);
+    expect(d403?.reason).toBe('blocked');
+    expect(d403?.detail).toContain('403');
+    expect(d403?.detail).toContain('example.com/careers/second');
+  });
+
   it('sanitizes URLs in error text and strips query/credentials from detailUrl', () => {
     const tracker = new DetailFetchTracker();
     tracker.recordSuccess();
